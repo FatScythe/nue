@@ -6,9 +6,10 @@ import { PortalServiceController } from './portal-service.controller';
 import { PortalService } from './portal-service.service';
 import { UserModule } from './user/user.module';
 import { RoleModule } from './role/role.module';
+import { CustomerModule } from './customer/customer.module';
 
 @Module({
-  imports: [PConfigModule, AuthModule, UserModule, RoleModule],
+  imports: [PConfigModule, AuthModule, UserModule, RoleModule, CustomerModule],
   controllers: [PortalServiceController],
   providers: [PortalService],
 })
