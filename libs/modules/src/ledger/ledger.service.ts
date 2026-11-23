@@ -1,17 +1,21 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import moment from 'moment';
 import { uuidv7 } from 'uuidv7';
 
 import {
+  AccountProducts,
   Accounts,
   DATABASE_CONNECTION,
+  DBTransaction,
   GeneralLedgers,
   JournalEntries,
   JournalEntryLines,
   JournalEntryStatus,
+  LoanDetails,
+  SavingsDetails,
   TransactionCategory,
   Transactions,
   TransactionStatus,
@@ -22,8 +26,11 @@ import {
   CoreException,
   DATE_FORMAT,
   isNumber,
+  TransactionPayload,
   TransferPayload,
 } from '@libs/common';
+
+import { GAccountService } from '../account/account.service';
 
 @Injectable()
 export class GLedgerService {
@@ -33,45 +40,55 @@ export class GLedgerService {
     @Inject(DATABASE_CONNECTION)
     private readonly db: NodePgDatabase<typeof schema>,
     private readonly calc: Calculator,
+    private readonly gAccountService: GAccountService,
   ) {}
 
   /**
-   * Executes a multi-leg double-entry general ledger and account transfer.
-   * Validates payload item limits, balanced debit/credit sums, account existence,
-   * direct GL booking permissions, and sufficient available balances with row-level locking.
-   *
-   * @param payload - The transfer configuration containing reference number, comments,
-   *                  optional fees, transaction date, and leg arrays (`debits`, `credits`, or `customerAccounts`).
-   * @param context - The execution context containing user ID, office ID, and tenant ID.
-   * @param opts - Optional configuration including an active database transaction (`dbTrnx`) for atomic chaining.
-   *
-   * @returns An object containing transaction and journal result identifiers, or structured error data.
-   *
-   * @throws {CoreException} TRANSFER_ITEM_LIMIT_EXCEEDED - Total payload items count exceeds the maximum limit of 100.
-   * @throws {CoreException} INVALID_REFERENCE_NUMBER - Reference number is missing, empty, or exceeds 100 characters.
-   * @throws {CoreException} INVALID_OPERATION_TYPE - Operation type is missing or invalid for hybrid GL-customer transactions.
-   * @throws {CoreException} INVALID_AMOUNT - An item contains a non-numeric, zero, or negative major amount string.
-   * @throws {CoreException} DUPLICATE_ACCOUNT_ID - A duplicate account ID or GL ID is present within the payload.
-   * @throws {CoreException} TRANSFER_UNBALANCED - Total debit amount does not equal total credit amount.
-   * @throws {CoreException} ACCOUNT_NOT_FOUND - One or more target account IDs do not exist or belong to the tenant.
-   * @throws {CoreException} GL_ACCOUNT_NOT_FOUND - One or more target GL account IDs do not exist or belong to the tenant.
-   * @throws {CoreException} DIRECT_BOOKING_NOT_ALLOWED - A target GL account restricts direct manual journal postings.
-   * @throws {CoreException} INSUFFICIENT_BALANCE - A debit account has insufficient available balance (bookBalance - lien + overdraft).
-   */
-
+  - Executes a multi-leg double-entry general ledger and account transfer.
+  - Resolves accounts and GLs by ID, account number, or GL code, applies product/override
+  - configurations via `GAccountService`, validates balances and posting rules, and persists
+  - journal entries, GL lines, account updates, and transaction records inside a transaction.
+  *
+  - @param payload - The transfer configuration containing reference number, comments,
+  -                  optional fees, transaction date, and leg arrays (`debits`, `credits`, or `customerAccounts`).
+  - @param context - The execution context containing user ID, account products?, account details?, office ID, and tenant ID.
+  - @param db - Mandatory database or active transaction client (`DBTransaction | NodePgDatabase<typeof schema>`)
+  -             used to execute the transfer atomically.
+  *
+  - @returns An object containing transaction and journal result identifiers, or structured error data.
+  *
+  - @throws {CoreException} TRANSFER_ITEM_LIMIT_EXCEEDED - Total payload items count exceeds the maximum limit of 100.
+  - @throws {CoreException} INVALID_REFERENCE_NUMBER - Reference number is missing, empty, or exceeds 100 characters.
+  - @throws {CoreException} INVALID_OPERATION_TYPE - Operation type is missing or invalid for hybrid GL-customer transactions.
+  - @throws {CoreException} INVALID_AMOUNT - An item contains a non-numeric, zero, or negative major amount string.
+  - @throws {CoreException} DUPLICATE_ACCOUNT_ID - A duplicate account or GL identifier is present within the payload.
+  - @throws {CoreException} TRANSFER_UNBALANCED - Total debit amount does not equal total credit amount.
+  - @throws {CoreException} ACCOUNT_NOT_FOUND - One or more target accounts do not exist or belong to the tenant.
+  - @throws {CoreException} GL_ACCOUNT_NOT_FOUND - One or more target GL accounts do not exist or belong to the tenant.
+  - @throws {CoreException} DIRECT_BOOKING_NOT_ALLOWED - A target GL account restricts direct manual journal postings.
+  - @throws {CoreException} INSUFFICIENT_BALANCE - A debit account has insufficient available balance (bookBalance - lien + overdraft).
+ */
   async postMultiLegTransfer(
     payload: TransferPayload,
-    context: { userId: string | null; officeId: number; tenantId: number },
-    opts?: { dbTrnx?: NodePgDatabase<typeof schema> },
+    context: {
+      userId: string | null;
+      officeId: number;
+      tenantId: number;
+      accountProducts?: (typeof AccountProducts.$inferSelect)[];
+      accountDetails?: Array<
+        typeof LoanDetails.$inferSelect | typeof SavingsDetails.$inferSelect
+      >;
+    },
+    db: DBTransaction | NodePgDatabase<typeof schema>,
   ) {
     const buildError = (
       code: string,
       message: string,
       httpStatus: HttpStatus,
       details?: Record<string, unknown>,
-    ) => {
-      new CoreException({
-        code: code,
+    ): CoreException => {
+      return new CoreException({
+        code,
         message,
         layer: 'LIB',
         httpStatus: httpStatus || HttpStatus.INTERNAL_SERVER_ERROR,
@@ -81,7 +98,7 @@ export class GLedgerService {
     };
 
     try {
-      const db = opts?.dbTrnx || this.db;
+      const dbClient = db as unknown as NodePgDatabase<typeof schema>;
       const { userId, tenantId, officeId } = context;
 
       const customerAccounts =
@@ -198,38 +215,47 @@ export class GLedgerService {
         }
       }
 
+      type LegRef =
+        | { kind: 'accountId'; value: string }
+        | { kind: 'accountNumber'; value: string }
+        | { kind: 'glAccountId'; value: string }
+        | { kind: 'glAccountCode'; value: string };
+
+      // canonical key used to deduplicate legs before DB lookup...
+      const toCanonicalKey = (ref: LegRef) => `${ref.kind}:${ref.value}`;
+
       type EffectivePayload = {
         creditAmounts: bigint[]; // this needs to get the total and validate that it balances with the CR/DR side...
         debitAmounts: bigint[]; // this needs to get the total and validate that it balances with the CR/DR side...
-        acctAmount: Record<string, bigint>; // obj w/each acct whether gl/sub {[key-->acct/glId]: [value-->amount]}, this is useful for debit acct balance validation and uniqueness check...
-        creditAccountIds: Set<string>; // all the credit acct ids, no gls
-        debitAccountIds: Set<string>; // all the debit acct ids, no gls
-        creditAccountGlIds: Set<string>; // all the credit gl ids, no accts
-        debitAccountGlIds: Set<string>; // all the credit gl ids, no accts
+        legAmounts: Record<string, bigint>; // canonicalKey -> amountMinor for balance & uniqueness checks...
+        creditAccountRefs: Map<string, LegRef>; // canonicalKey -> account ref on credit side...
+        debitAccountRefs: Map<string, LegRef>; // canonicalKey -> account ref on debit side...
+        creditGlRefs: Map<string, LegRef>; // canonicalKey -> GL ref on credit side...
+        debitGlRefs: Map<string, LegRef>; // canonicalKey -> GL ref on debit side...
       };
 
       const effectiveExtractedPayload: EffectivePayload = {
         creditAmounts: [],
         debitAmounts: [],
-        acctAmount: {},
-        creditAccountIds: new Set(),
-        debitAccountIds: new Set(),
-        creditAccountGlIds: new Set(),
-        debitAccountGlIds: new Set(),
+        legAmounts: {},
+        creditAccountRefs: new Map(),
+        debitAccountRefs: new Map(),
+        creditGlRefs: new Map(),
+        debitGlRefs: new Map(),
       };
 
-      const checkDuplicateAccount = (
-        id: string,
-        payloadMap: EffectivePayload['acctAmount'],
+      const checkDuplicateLeg = (
+        canonicalKey: string,
+        displayValue: string,
         type: 'gl' | 'account',
         payloadKey: 'credits' | 'debits' | 'customerAccounts',
       ) => {
-        if (payloadMap[id]) {
+        if (effectiveExtractedPayload.legAmounts[canonicalKey] !== undefined) {
           throw buildError(
             'DUPLICATE_ACCOUNT_ID',
-            `duplicate ${type} Id: ${id} in ${payloadKey} payload`,
+            `duplicate ${type} identifier: ${displayValue} in ${payloadKey} payload`,
             HttpStatus.BAD_REQUEST,
-            { id, type, payloadKey },
+            { id: displayValue, type, payloadKey },
           );
         }
       };
@@ -248,72 +274,117 @@ export class GLedgerService {
         }
       };
 
+      const extractAccountRef = (
+        item: TransactionPayload,
+        payloadKey: 'credits' | 'debits' | 'customerAccounts',
+      ): LegRef | null => {
+        const accountId =
+          'accountId' in item ? item.accountId?.trim() : undefined;
+        const accountNumber =
+          'accountNumber' in item ? item.accountNumber?.trim() : undefined;
+
+        if (accountId && accountNumber) {
+          throw buildError(
+            'AMBIGUOUS_ACCOUNT_IDENTIFIER',
+            `specify either accountId or accountNumber, not both, in ${payloadKey} payload`,
+            HttpStatus.BAD_REQUEST,
+            { payloadKey },
+          );
+        }
+
+        if (accountId) return { kind: 'accountId', value: accountId };
+        if (accountNumber)
+          return { kind: 'accountNumber', value: accountNumber };
+        return null;
+      };
+
+      const extractGlRef = (
+        item: TransactionPayload,
+        payloadKey: 'credits' | 'debits',
+      ): LegRef | null => {
+        const glAccountId =
+          'glAccountId' in item ? item.glAccountId?.trim() : undefined;
+        const glAccountCode =
+          'glAccountCode' in item ? item.glAccountCode?.trim() : undefined;
+
+        if (glAccountId && glAccountCode) {
+          throw buildError(
+            'AMBIGUOUS_GL_IDENTIFIER',
+            `specify either glAccountId or glAccountCode, not both, in ${payloadKey} payload`,
+            HttpStatus.BAD_REQUEST,
+            { payloadKey },
+          );
+        }
+
+        if (glAccountId) return { kind: 'glAccountId', value: glAccountId };
+        if (glAccountCode)
+          return { kind: 'glAccountCode', value: glAccountCode };
+        return null;
+      };
+
       // when in the customerAccounts section of the array....
       for (const curr of customerAccounts) {
         const amount = curr.amountMajor?.trim();
-        const accountId = 'accountId' in curr ? curr.accountId?.trim() : null;
+        const acctRef = extractAccountRef(curr, 'customerAccounts');
 
-        if (!accountId) {
+        if (!acctRef) {
           throw buildError(
             'MISSING_ACCOUNT_ID',
-            'missing accountId in customerAccounts payload',
+            'missing accountId or accountNumber in customerAccounts payload',
             HttpStatus.BAD_REQUEST,
             { payloadKey: 'customerAccounts' },
           );
         }
 
         checkAmount(amount, 'customerAccounts');
-        checkDuplicateAccount(
-          accountId,
-          effectiveExtractedPayload.acctAmount,
-          'account',
-          'customerAccounts',
-        );
+        const key = toCanonicalKey(acctRef);
+        checkDuplicateLeg(key, acctRef.value, 'account', 'customerAccounts');
 
         const amountMinor = this.calc.toMinor(amount);
+        effectiveExtractedPayload.legAmounts[key] = amountMinor;
+
         if (isDebit) {
           effectiveExtractedPayload.debitAmounts.push(amountMinor);
-          effectiveExtractedPayload.debitAccountIds.add(accountId);
-          effectiveExtractedPayload.acctAmount[accountId] = amountMinor;
+          effectiveExtractedPayload.debitAccountRefs.set(key, acctRef);
         } else if (isCredit) {
           effectiveExtractedPayload.creditAmounts.push(amountMinor);
-          effectiveExtractedPayload.creditAccountIds.add(accountId);
-          effectiveExtractedPayload.acctAmount[accountId] = amountMinor;
+          effectiveExtractedPayload.creditAccountRefs.set(key, acctRef);
         }
       }
 
       // when in the debits section of the array....
       for (const curr of debits) {
         const amount = curr.amountMajor?.trim();
-        const accountId = 'accountId' in curr ? curr.accountId?.trim() : null;
-        const glAccountId =
-          'glAccountId' in curr ? curr.glAccountId?.trim() : null;
+        const acctRef = extractAccountRef(curr, 'debits');
+        const glRef = extractGlRef(curr, 'debits');
 
         checkAmount(amount, 'debits');
         const amountMinor = this.calc.toMinor(amount);
         effectiveExtractedPayload.debitAmounts.push(amountMinor);
-        if (accountId) {
-          checkDuplicateAccount(
-            accountId,
-            effectiveExtractedPayload.acctAmount,
-            'account',
-            'debits',
+
+        if (acctRef && glRef) {
+          throw buildError(
+            'AMBIGUOUS_LEG_IDENTIFIER',
+            'each debits item must specify an account or a GL identifier, not both',
+            HttpStatus.BAD_REQUEST,
+            { payloadKey: 'debits' },
           );
-          effectiveExtractedPayload.debitAccountIds.add(accountId);
-          effectiveExtractedPayload.acctAmount[accountId] = amountMinor;
-        } else if (glAccountId) {
-          checkDuplicateAccount(
-            glAccountId,
-            effectiveExtractedPayload.acctAmount,
-            'gl',
-            'debits',
-          );
-          effectiveExtractedPayload.debitAccountGlIds.add(glAccountId);
-          effectiveExtractedPayload.acctAmount[glAccountId] = amountMinor;
+        }
+
+        if (acctRef) {
+          const key = toCanonicalKey(acctRef);
+          checkDuplicateLeg(key, acctRef.value, 'account', 'debits');
+          effectiveExtractedPayload.debitAccountRefs.set(key, acctRef);
+          effectiveExtractedPayload.legAmounts[key] = amountMinor;
+        } else if (glRef) {
+          const key = toCanonicalKey(glRef);
+          checkDuplicateLeg(key, glRef.value, 'gl', 'debits');
+          effectiveExtractedPayload.debitGlRefs.set(key, glRef);
+          effectiveExtractedPayload.legAmounts[key] = amountMinor;
         } else {
           throw buildError(
             'MISSING_ACCOUNT_OR_GL_ID',
-            'each debits item must specify either accountId or glAccountId',
+            'each debits item must specify accountId/accountNumber or glAccountId/glAccountCode',
             HttpStatus.BAD_REQUEST,
             { payloadKey: 'debits' },
           );
@@ -323,35 +394,36 @@ export class GLedgerService {
       // when in the credits section of the array....
       for (const curr of credits) {
         const amount = curr.amountMajor?.trim();
-        const accountId = 'accountId' in curr ? curr.accountId?.trim() : null;
-        const glAccountId =
-          'glAccountId' in curr ? curr.glAccountId?.trim() : null;
+        const acctRef = extractAccountRef(curr, 'credits');
+        const glRef = extractGlRef(curr, 'credits');
 
         checkAmount(amount, 'credits');
         const amountMinor = this.calc.toMinor(amount);
         effectiveExtractedPayload.creditAmounts.push(amountMinor);
-        if (accountId) {
-          checkDuplicateAccount(
-            accountId,
-            effectiveExtractedPayload.acctAmount,
-            'account',
-            'credits',
+
+        if (acctRef && glRef) {
+          throw buildError(
+            'AMBIGUOUS_LEG_IDENTIFIER',
+            'each credits item must specify an account or a GL identifier, not both',
+            HttpStatus.BAD_REQUEST,
+            { payloadKey: 'credits' },
           );
-          effectiveExtractedPayload.creditAccountIds.add(accountId);
-          effectiveExtractedPayload.acctAmount[accountId] = amountMinor;
-        } else if (glAccountId) {
-          checkDuplicateAccount(
-            glAccountId,
-            effectiveExtractedPayload.acctAmount,
-            'gl',
-            'credits',
-          );
-          effectiveExtractedPayload.creditAccountGlIds.add(glAccountId);
-          effectiveExtractedPayload.acctAmount[glAccountId] = amountMinor;
+        }
+
+        if (acctRef) {
+          const key = toCanonicalKey(acctRef);
+          checkDuplicateLeg(key, acctRef.value, 'account', 'credits');
+          effectiveExtractedPayload.creditAccountRefs.set(key, acctRef);
+          effectiveExtractedPayload.legAmounts[key] = amountMinor;
+        } else if (glRef) {
+          const key = toCanonicalKey(glRef);
+          checkDuplicateLeg(key, glRef.value, 'gl', 'credits');
+          effectiveExtractedPayload.creditGlRefs.set(key, glRef);
+          effectiveExtractedPayload.legAmounts[key] = amountMinor;
         } else {
           throw buildError(
             'MISSING_ACCOUNT_OR_GL_ID',
-            'each credits item must specify either accountId or glAccountId',
+            'each credits item must specify accountId/accountNumber or glAccountId/glAccountCode',
             HttpStatus.BAD_REQUEST,
             { payloadKey: 'credits' },
           );
@@ -379,37 +451,44 @@ export class GLedgerService {
         : '0';
 
       const feeAmountMinor = this.calc.toMinor(feeAmountMajor);
+      let feeGlRef: LegRef | null = null;
 
       if (payload.fee) {
         checkAmount(feeAmountMajor, 'fee');
 
-        const feeGlId = payload.fee.glId?.trim();
-        if (!feeGlId) {
+        const rawFeeGlId =
+          'glId' in payload.fee ? payload.fee.glId?.trim() : undefined;
+        const rawFeeGlCode =
+          'glCode' in payload.fee ? payload.fee.glCode?.trim() : undefined;
+
+        if (rawFeeGlId && rawFeeGlCode) {
           throw buildError(
-            'INVALID_FEE_GL_ID',
-            'invalid fee GL ID',
+            'AMBIGUOUS_FEE_GL_IDENTIFIER',
+            'specify either fee.glId or fee.glCode, not both',
             HttpStatus.BAD_REQUEST,
-            {
-              feeGlId,
-            },
+            { fee: payload.fee },
           );
         }
 
-        // include fee GL so it gets locked & validated in fetchedGls...
-        effectiveExtractedPayload.creditAccountGlIds.add(feeGlId);
+        if (rawFeeGlId) {
+          feeGlRef = { kind: 'glAccountId', value: rawFeeGlId };
+        } else if (rawFeeGlCode) {
+          feeGlRef = { kind: 'glAccountCode', value: rawFeeGlCode };
+        } else {
+          throw buildError(
+            'INVALID_FEE_GL_ID',
+            'invalid fee GL identifier',
+            HttpStatus.BAD_REQUEST,
+            { fee: payload.fee },
+          );
+        }
+
+        // include fee GL so it gets resolved, locked & validated in fetchedGls...
+        effectiveExtractedPayload.creditGlRefs.set(
+          toCanonicalKey(feeGlRef),
+          feeGlRef,
+        );
       }
-
-      // all acct ids sorted for db lock...
-      const sortedAccountIds = [
-        ...effectiveExtractedPayload.debitAccountIds,
-        ...effectiveExtractedPayload.creditAccountIds,
-      ].sort();
-
-      // all gl ids sorted for db lock...
-      const sortedGlAccountIds = [
-        ...effectiveExtractedPayload.debitAccountGlIds,
-        ...effectiveExtractedPayload.creditAccountGlIds,
-      ].sort();
 
       if (
         payload.transactionDate &&
@@ -430,40 +509,117 @@ export class GLedgerService {
         ? new Date(payload.transactionDate)
         : new Date();
 
-      return await db.transaction(async (tx) => {
+      // collect all account & GL identifiers across debit and credit legs...
+      const allAccountRefs = new Map<string, LegRef>([
+        ...effectiveExtractedPayload.debitAccountRefs,
+        ...effectiveExtractedPayload.creditAccountRefs,
+      ]);
+      const allGlRefs = new Map<string, LegRef>([
+        ...effectiveExtractedPayload.debitGlRefs,
+        ...effectiveExtractedPayload.creditGlRefs,
+      ]);
+
+      const accountIdsToQuery = Array.from(
+        new Set(
+          Array.from(allAccountRefs.values())
+            .filter((r) => r.kind === 'accountId')
+            .map((r) => r.value),
+        ),
+      ).sort();
+      const accountNumbersToQuery = Array.from(
+        new Set(
+          Array.from(allAccountRefs.values())
+            .filter((r) => r.kind === 'accountNumber')
+            .map((r) => r.value),
+        ),
+      ).sort();
+
+      const glIdsToQuery = Array.from(
+        new Set(
+          Array.from(allGlRefs.values())
+            .filter((r) => r.kind === 'glAccountId')
+            .map((r) => r.value),
+        ),
+      ).sort();
+      const glCodesToQuery = Array.from(
+        new Set(
+          Array.from(allGlRefs.values())
+            .filter((r) => r.kind === 'glAccountCode')
+            .map((r) => r.value),
+        ),
+      ).sort();
+
+      const executeTransfer = async (
+        tx: DBTransaction | NodePgDatabase<typeof schema>,
+      ) => {
+        const txClient = tx as unknown as NodePgDatabase<typeof schema>;
+
+        const accountConditions = [
+          accountIdsToQuery.length > 0
+            ? inArray(Accounts.id, accountIdsToQuery)
+            : undefined,
+          accountNumbersToQuery.length > 0
+            ? inArray(Accounts.accountNumber, accountNumbersToQuery)
+            : undefined,
+        ].filter(Boolean);
+
         const fetchedAccounts =
-          sortedAccountIds.length > 0
-            ? await tx
+          accountConditions.length > 0
+            ? await txClient
                 .select()
                 .from(Accounts)
                 .where(
                   and(
                     eq(Accounts.tenantId, tenantId),
-                    inArray(Accounts.id, sortedAccountIds),
+                    isNull(Accounts.deletedAt),
+                    or(...accountConditions),
                   ),
                 )
                 .limit(MAX_TRNX_ITEM_LIMIT)
                 .for('update')
             : [];
 
-        if (sortedAccountIds.length !== fetchedAccounts.length) {
-          const foundIds = new Set(fetchedAccounts.map((a) => a.id));
-          const missingIds = sortedAccountIds.filter((id) => !foundIds.has(id));
+        // map each requested account ref (by id or accountNumber) to its locked Accounts row...
+        const refToAccount = new Map<string, typeof Accounts.$inferSelect>();
+        const missingAccountLabels: string[] = [];
+
+        for (const [key, ref] of allAccountRefs.entries()) {
+          const matched =
+            ref.kind === 'accountId'
+              ? fetchedAccounts.find((a) => a.id === ref.value)
+              : fetchedAccounts.find((a) => a.accountNumber === ref.value);
+
+          if (!matched) {
+            missingAccountLabels.push(ref.value);
+          } else {
+            refToAccount.set(key, matched);
+          }
+        }
+
+        if (missingAccountLabels.length > 0) {
           throw buildError(
             'ACCOUNT_NOT_FOUND',
-            `invalid account ID(s): ${missingIds.slice(0, 5).join(', ')}`,
+            `invalid account identifier(s): ${missingAccountLabels.slice(0, 5).join(', ')}`,
             HttpStatus.NOT_FOUND,
             {
-              missingAccountIds: missingIds,
-              requestedAccountIds: sortedAccountIds,
+              missingAccountIds: missingAccountLabels,
               foundCount: fetchedAccounts.length,
             },
           );
         }
 
+        const glConditions = [
+          glIdsToQuery.length > 0
+            ? inArray(GeneralLedgers.id, glIdsToQuery)
+            : undefined,
+          glCodesToQuery.length > 0
+            ? inArray(GeneralLedgers.code, glCodesToQuery)
+            : undefined,
+        ].filter(Boolean);
+
         const fetchedGls =
-          sortedGlAccountIds.length > 0
-            ? await tx
+          glConditions.length > 0
+            ? await txClient
                 .select({
                   id: GeneralLedgers.id,
                   code: GeneralLedgers.code,
@@ -474,38 +630,141 @@ export class GLedgerService {
                 .where(
                   and(
                     eq(GeneralLedgers.tenantId, tenantId),
-                    inArray(GeneralLedgers.id, sortedGlAccountIds),
+                    isNull(GeneralLedgers.deletedAt),
+                    or(...glConditions),
                   ),
                 )
                 .limit(MAX_TRNX_ITEM_LIMIT)
             : [];
 
-        if (sortedGlAccountIds.length !== fetchedGls.length) {
-          const foundGlIds = new Set(fetchedGls.map((g) => g.id));
-          const missingGls = sortedGlAccountIds.filter(
-            (id) => !foundGlIds.has(id),
-          );
+        // map each requested GL ref (by id or code) to its GL row...
+        const refToGl = new Map<string, (typeof fetchedGls)[number]>();
+        const missingGlLabels: string[] = [];
+
+        for (const [key, ref] of allGlRefs.entries()) {
+          const matched =
+            ref.kind === 'glAccountId'
+              ? fetchedGls.find((g) => g.id === ref.value)
+              : fetchedGls.find((g) => g.code === ref.value);
+
+          if (!matched) {
+            missingGlLabels.push(ref.value);
+          } else {
+            refToGl.set(key, matched);
+          }
+        }
+
+        if (missingGlLabels.length > 0) {
           throw buildError(
             'GL_ACCOUNT_NOT_FOUND',
-            `invalid GL account ID(s): ${missingGls.slice(0, 5).join(', ')}`,
+            `invalid GL account identifier(s): ${missingGlLabels.slice(0, 5).join(', ')}`,
             HttpStatus.NOT_FOUND,
             {
-              missingGlAccountIds: missingGls,
-              requestedGlAccountIds: sortedGlAccountIds,
+              missingGlAccountIds: missingGlLabels,
               foundCount: fetchedGls.length,
             },
           );
         }
 
-        // fee adds 1 GL ID to fetchedGls, so expect 1 GL when fee is present...
+        const resolvedFeeGlId = feeGlRef
+          ? (refToGl.get(toCanonicalKey(feeGlRef))?.id ?? null)
+          : null;
+
+        // resolve product & detail configs for all accounts via GAccountService...
+        type ResolvedAccountEntry = {
+          key: string;
+          isDebitLeg: boolean;
+          amountMinor: bigint;
+          account: typeof Accounts.$inferSelect;
+          product: Partial<typeof AccountProducts.$inferSelect> | null;
+          loanDetails: typeof LoanDetails.$inferSelect | null;
+          savingsDetails: typeof SavingsDetails.$inferSelect | null;
+          controlGlAccountId: string | null;
+        };
+
+        const resolvedAccounts: ResolvedAccountEntry[] = [];
+        const { accountProducts, accountDetails } = context;
+        const productItems = new Map<
+          string,
+          typeof AccountProducts.$inferSelect
+        >(
+          Array.isArray(accountProducts)
+            ? accountProducts.map((p) => [p.id, p])
+            : [],
+        );
+        const accountDetailItems = new Map<
+          string,
+          typeof LoanDetails.$inferSelect | typeof SavingsDetails.$inferSelect
+        >(
+          Array.isArray(accountDetails)
+            ? accountDetails.map((d) => [d.accountId, d])
+            : [],
+        );
+
+        for (const [key, amountMinor] of Object.entries(
+          effectiveExtractedPayload.legAmounts,
+        )) {
+          const account = refToAccount.get(key);
+          if (!account) continue;
+
+          const isDebitLeg =
+            effectiveExtractedPayload.debitAccountRefs.has(key);
+
+          const { product, loanDetails, savingsDetails } =
+            await this.gAccountService.resolveAccountDetailsWithConfig({
+              accountId: account.id,
+              tenantId,
+              product: productItems.get(account.productId),
+              accountDetails: accountDetailItems.get(account.id),
+              account,
+              tx,
+            });
+
+          if (!productItems.get(account.productId) && product) {
+            productItems.set(product.id ?? account.productId, product);
+          }
+
+          if (
+            !accountDetailItems.get(account.id) &&
+            (loanDetails || savingsDetails)
+          ) {
+            accountDetailItems.set(
+              account.id,
+              (savingsDetails || loanDetails)!,
+            );
+          }
+
+          // control GL resolves from product template (or loan/savings detail override if present)...
+          const controlGlAccountId =
+            product?.controlGlAccountId ??
+            (
+              savingsDetails as {
+                controlGlAccountId?: string | null;
+              } | null
+            )?.controlGlAccountId ??
+            null;
+
+          resolvedAccounts.push({
+            key,
+            isDebitLeg,
+            amountMinor,
+            account,
+            product: product!,
+            loanDetails,
+            savingsDetails,
+            controlGlAccountId,
+          });
+        }
+
+        // fee adds 1 GL to refToGl, so expect 1 resolved GL when fee is present...
         const expectedGlCount = payload.fee ? 1 : 0;
 
         // if it is a direct account to account transfer...
         const isAcctToAcctTransfer =
-          fetchedGls.length === expectedGlCount &&
-          fetchedAccounts.length === 2 &&
-          effectiveExtractedPayload.debitAccountIds.size === 1 &&
-          effectiveExtractedPayload.creditAccountIds.size === 1;
+          refToGl.size === expectedGlCount &&
+          resolvedAccounts.length === 2 &&
+          effectiveExtractedPayload.debitAccountRefs.size === 1 &&
+          effectiveExtractedPayload.creditAccountRefs.size === 1;
 
         // throw if a fee was supplied on a multi-leg / non-1-to-1 transfer...
         if (payload.fee && !isAcctToAcctTransfer) {
@@ -517,11 +776,11 @@ export class GLedgerService {
           );
         }
 
-        const isSingleAccountToGl = fetchedAccounts.length === 1;
+        const isSingleAccountToGl = resolvedAccounts.length === 1;
         const transactionId =
           isAcctToAcctTransfer || isSingleAccountToGl ? uuidv7() : null;
 
-        const [journal] = await tx
+        const [journal] = await txClient
           .insert(JournalEntries)
           .values({
             id: uuidv7(),
@@ -538,31 +797,50 @@ export class GLedgerService {
           .returning();
 
         const accountUpdates: Array<typeof Accounts.$inferSelect> = [];
-
         const glLines: Array<typeof JournalEntryLines.$inferInsert> = [];
         const transactionItems: Array<typeof Transactions.$inferInsert> = [];
 
-        for (const account of fetchedAccounts) {
-          const amountMinor = effectiveExtractedPayload.acctAmount[account.id]!;
-          const isDebitLeg = effectiveExtractedPayload.debitAccountIds.has(
-            account.id,
-          );
+        for (const entry of resolvedAccounts) {
+          const {
+            account,
+            product,
+            loanDetails,
+            savingsDetails,
+            amountMinor,
+            isDebitLeg,
+            controlGlAccountId,
+          } = entry;
 
-          // total deduction from sender = principal + fee
-          const isFeeDebit = isDebitLeg && payload.fee;
+          // total deduction from sender = principal + fee...
+          const isFeeDebit = Boolean(isDebitLeg && payload.fee);
 
           const totalDebitAmount = isFeeDebit
             ? this.calc.add(amountMinor, feeAmountMinor)
             : amountMinor;
 
-          // calculate available balance: (bookBalance - lienAmount) + overdraftLimit....
-          const overdraftLimit = BigInt('0');
-          const availableBalance = this.calc.add(
-            this.calc.subtract(account.bookBalance, account.lienAmount),
-            overdraftLimit,
-          );
+          // resolve available balance using product/detail overdraft config...
+          const availableBalance =
+            await this.gAccountService.resolveAvailableBalance({
+              account: {
+                ...account,
+                tenantId,
+              },
+              product,
+              accountDetails: savingsDetails ?? loanDetails,
+              tx,
+            });
 
-          // validate debit leg account balance
+          const baseAvailableBalance = BigInt(
+            this.calc.subtract(account.bookBalance, account.lienAmount),
+          );
+          const overdraftLimitMinor = this.calc.isGreaterThan(
+            availableBalance,
+            baseAvailableBalance,
+          )
+            ? BigInt(this.calc.subtract(availableBalance, baseAvailableBalance))
+            : 0n;
+
+          // validate debit leg account balance...
           if (
             isDebitLeg &&
             this.calc.isLessThan(availableBalance, totalDebitAmount)
@@ -577,6 +855,19 @@ export class GLedgerService {
                 transferAmount: this.calc.toMajorStr(amountMinor),
                 feeAmount: isFeeDebit ? feeAmountMajor : '0',
                 availableBalance,
+                overdraftLimitMinor,
+              },
+            );
+          }
+
+          if (!controlGlAccountId) {
+            throw buildError(
+              'MISSING_CONTROL_GL_ACCOUNT',
+              `missing control GL account on product config for account: ${account.id}`,
+              HttpStatus.BAD_REQUEST,
+              {
+                accountId: account.id,
+                productId: account.productId,
               },
             );
           }
@@ -595,7 +886,7 @@ export class GLedgerService {
             id: uuidv7(),
             tenantId: tenantId,
             journalEntryId: journal.id,
-            glAccountId: account.controlGlAccountId,
+            glAccountId: controlGlAccountId,
             debit: BigInt(isDebitLeg ? amountMinor : '0'),
             credit: BigInt(isDebitLeg ? '0' : amountMinor),
             description: payload.comments,
@@ -607,7 +898,7 @@ export class GLedgerService {
               id: uuidv7(),
               tenantId: tenantId,
               journalEntryId: journal.id,
-              glAccountId: account.controlGlAccountId,
+              glAccountId: controlGlAccountId,
               debit: feeAmountMinor,
               credit: BigInt('0'),
               description: `Fee Debit: ${payload.comments}`,
@@ -668,8 +959,11 @@ export class GLedgerService {
           // TODO: PUSH TO QUEUE FOR NOTIFICATION...
         }
 
-        for (const gl of fetchedGls) {
-          // validate directBooking check for each  gl...
+        // track processed GL IDs so duplicate GL references across ID and code don't double-post...
+        const processedGlIds = new Set<string>();
+
+        for (const [key, gl] of refToGl.entries()) {
+          // validate directBooking check for each gl...
           if (!gl.allowDirectBooking) {
             throw buildError(
               'DIRECT_BOOKING_NOT_ALLOWED',
@@ -683,12 +977,14 @@ export class GLedgerService {
             );
           }
 
-          const regularAmountMinor =
-            effectiveExtractedPayload.acctAmount[gl.id];
+          if (processedGlIds.has(gl.id)) {
+            continue;
+          }
+          processedGlIds.add(gl.id);
+
+          const regularAmountMinor = effectiveExtractedPayload.legAmounts[key];
           if (regularAmountMinor) {
-            const isDebitLeg = effectiveExtractedPayload.debitAccountGlIds.has(
-              gl.id,
-            );
+            const isDebitLeg = effectiveExtractedPayload.debitGlRefs.has(key);
             glLines.push({
               id: uuidv7(),
               tenantId: tenantId,
@@ -701,7 +997,7 @@ export class GLedgerService {
             });
           }
 
-          if (payload.fee && payload.fee.glId === gl.id) {
+          if (resolvedFeeGlId && resolvedFeeGlId === gl.id) {
             glLines.push({
               id: uuidv7(),
               tenantId: tenantId,
@@ -718,13 +1014,13 @@ export class GLedgerService {
         }
 
         if (glLines.length > 0)
-          await tx.insert(JournalEntryLines).values(glLines);
+          await txClient.insert(JournalEntryLines).values(glLines);
 
         if (transactionItems.length > 0)
-          await tx.insert(Transactions).values(transactionItems);
+          await txClient.insert(Transactions).values(transactionItems);
 
         if (accountUpdates.length > 0)
-          await tx
+          await txClient
             .insert(Accounts)
             .values(accountUpdates)
             .onConflictDoUpdate({
@@ -747,7 +1043,14 @@ export class GLedgerService {
           details: null,
           httpStatus: HttpStatus.CREATED,
         };
-      });
+      };
+
+      // if `db` is already a transaction client (`inTransaction` or has `rollback`), run directly; otherwise wrap in `.transaction()`...
+      if ('rollback' in dbClient && typeof dbClient.rollback === 'function') {
+        return await executeTransfer(db);
+      }
+
+      return await dbClient.transaction(async (tx) => executeTransfer(tx));
     } catch (error: CoreException | unknown) {
       const err = error as CoreException & {
         cause?: {

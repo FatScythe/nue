@@ -5,7 +5,7 @@
 ## 🚀 The Stack
 
 - **Framework:** [NestJS](https://nestjs.com/) (Modular Monorepo)
-- **Database:** [PostgreSQL](https://www.postgresql.org/)
+- **Database:** [PostgreSQL](https://www.postgresql.org/), [MongoDB](https://www.mongodb.com/)
 - **ORM:** [Drizzle ORM](https://orm.drizzle.team/)
 - **Cache/Queue:** [Redis](https://redis.io/)
 - **Language:** TypeScript

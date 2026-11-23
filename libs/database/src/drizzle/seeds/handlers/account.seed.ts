@@ -1,5 +1,3 @@
-import { uuidv7 } from 'uuidv7';
-
 import { Accounts } from '@libs/database/drizzle/schemas';
 
 import { ACCOUNTS_FIXTURE } from '../fixtures/accounts.fixture';

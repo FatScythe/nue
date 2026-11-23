@@ -1,5 +1,5 @@
 {
-  "id": "c8bc9ccf-b919-4362-aaa9-fffe6b25c220",
+  "id": "917ff01f-5f79-4a09-a44d-57d59157d5af",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -32,6 +32,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "type": {
           "name": "type",
           "type": "account_type",
@@ -46,6 +52,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'draft'"
+        },
+        "overridable_fields": {
+          "name": "overridable_fields",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{\"*\"}'"
         },
         "is_sharia_compliant": {
           "name": "is_sharia_compliant",
@@ -194,9 +207,45 @@
         },
         "charge_value": {
           "name": "charge_value",
-          "type": "bigint",
+          "type": "numeric(12, 4)",
           "primaryKey": false,
           "notNull": false
+        },
+        "repayment_frequency": {
+          "name": "repayment_frequency",
+          "type": "repayment_frequency",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "repayment_processing_strategy": {
+          "name": "repayment_processing_strategy",
+          "type": "repayment_processing_strategy",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "interest_rate_type": {
+          "name": "interest_rate_type",
+          "type": "interest_rate_type",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "moratorium_period": {
+          "name": "moratorium_period",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "default": 0
+        },
+        "moratorium_type": {
+          "name": "moratorium_type",
+          "type": "moratorium_type",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false,
+          "default": "'none'"
         },
         "control_gl_account_id": {
           "name": "control_gl_account_id",
@@ -389,14 +438,13 @@
           "type": "account_type",
           "typeSchema": "public",
           "primaryKey": false,
-          "notNull": true,
-          "default": "'savings'"
+          "notNull": true
         },
         "product_id": {
           "name": "product_id",
           "type": "varchar(36)",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "status": {
           "name": "status",
@@ -451,12 +499,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'ngn'"
-        },
-        "control_gl_account_id": {
-          "name": "control_gl_account_id",
-          "type": "varchar(36)",
-          "primaryKey": false,
-          "notNull": true
         },
         "book_balance": {
           "name": "book_balance",
@@ -616,17 +658,17 @@
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
-        "accounts_control_gl_account_id_general_ledgers_id_fk": {
-          "name": "accounts_control_gl_account_id_general_ledgers_id_fk",
+        "accounts_product_id_account_products_id_fk": {
+          "name": "accounts_product_id_account_products_id_fk",
           "tableFrom": "accounts",
-          "tableTo": "general_ledgers",
+          "tableTo": "account_products",
           "columnsFrom": [
-            "control_gl_account_id"
+            "product_id"
           ],
           "columnsTo": [
             "id"
           ],
-          "onDelete": "restrict",
+          "onDelete": "no action",
           "onUpdate": "no action"
         },
         "accounts_created_by_users_id_fk": {
@@ -1252,560 +1294,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.offices": {
-      "name": "offices",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "serial",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "tenant_id": {
-          "name": "tenant_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "code": {
-          "name": "code",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "is_head_office": {
-          "name": "is_head_office",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": false,
-          "default": false
-        },
-        "parent_id": {
-          "name": "parent_id",
-          "type": "varchar(36)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "date_of_incorporation": {
-          "name": "date_of_incorporation",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "phone_number": {
-          "name": "phone_number",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "address_line1": {
-          "name": "address_line1",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "address_line2": {
-          "name": "address_line2",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "deleted_at": {
-          "name": "deleted_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "idx_offices_tenant_code_unique": {
-          "name": "idx_offices_tenant_code_unique",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "code",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_offices_tenant": {
-          "name": "idx_offices_tenant",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "offices_tenant_id_businesses_id_fk": {
-          "name": "offices_tenant_id_businesses_id_fk",
-          "tableFrom": "offices",
-          "tableTo": "businesses",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.roles": {
-      "name": "roles",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "varchar(36)",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "tenant_id": {
-          "name": "tenant_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "permissions": {
-          "name": "permissions",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'{\"customer\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false},\"product\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false},\"account\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false},\"transaction\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false},\"lien\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false},\"loan\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"disburse\":false,\"repay\":false,\"approve\":false},\"ledger\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false},\"office\":{\"view\":false,\"create\":false,\"edit\":false},\"team\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false},\"role\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false},\"api\":{\"view\":false,\"create\":false,\"deactivate\":false,\"edit\":false},\"configuration\":{\"view\":false,\"create\":false,\"deactivate\":false,\"edit\":false}}'::jsonb"
-        },
-        "status": {
-          "name": "status",
-          "type": "role_status",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "varchar(36)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "approved_by": {
-          "name": "approved_by",
-          "type": "varchar(36)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "deleted_at": {
-          "name": "deleted_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "idx_roles_tenant_name_unique": {
-          "name": "idx_roles_tenant_name_unique",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "name",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_roles_tenant": {
-          "name": "idx_roles_tenant",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "roles_tenant_id_businesses_id_fk": {
-          "name": "roles_tenant_id_businesses_id_fk",
-          "tableFrom": "roles",
-          "tableTo": "businesses",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "roles_created_by_users_id_fk": {
-          "name": "roles_created_by_users_id_fk",
-          "tableFrom": "roles",
-          "tableTo": "users",
-          "columnsFrom": [
-            "created_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "roles_approved_by_users_id_fk": {
-          "name": "roles_approved_by_users_id_fk",
-          "tableFrom": "roles",
-          "tableTo": "users",
-          "columnsFrom": [
-            "approved_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.users": {
-      "name": "users",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "varchar(36)",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "tenant_id": {
-          "name": "tenant_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "type": {
-          "name": "type",
-          "type": "user_type",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "status": {
-          "name": "status",
-          "type": "user_status",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "email_address": {
-          "name": "email_address",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "first_name": {
-          "name": "first_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "last_name": {
-          "name": "last_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "other_names": {
-          "name": "other_names",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "secret_key": {
-          "name": "secret_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "hashed_password": {
-          "name": "hashed_password",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "ip_address": {
-          "name": "ip_address",
-          "type": "text[]",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "is_otp_enabled": {
-          "name": "is_otp_enabled",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": false,
-          "default": false
-        },
-        "role_id": {
-          "name": "role_id",
-          "type": "varchar(36)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "scopes": {
-          "name": "scopes",
-          "type": "text[]",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "office_id": {
-          "name": "office_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "varchar(36)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "approved_by": {
-          "name": "approved_by",
-          "type": "varchar(36)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "deleted_at": {
-          "name": "deleted_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "idx_users_tenant_email_unique": {
-          "name": "idx_users_tenant_email_unique",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "email_address",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_users_tenant_type": {
-          "name": "idx_users_tenant_type",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "type",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "users_tenant_id_businesses_id_fk": {
-          "name": "users_tenant_id_businesses_id_fk",
-          "tableFrom": "users",
-          "tableTo": "businesses",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "users_role_id_roles_id_fk": {
-          "name": "users_role_id_roles_id_fk",
-          "tableFrom": "users",
-          "tableTo": "roles",
-          "columnsFrom": [
-            "role_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "users_office_id_offices_id_fk": {
-          "name": "users_office_id_offices_id_fk",
-          "tableFrom": "users",
-          "tableTo": "offices",
-          "columnsFrom": [
-            "office_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "users_created_by_users_id_fk": {
-          "name": "users_created_by_users_id_fk",
-          "tableFrom": "users",
-          "tableTo": "users",
-          "columnsFrom": [
-            "created_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "users_approved_by_users_id_fk": {
-          "name": "users_approved_by_users_id_fk",
-          "tableFrom": "users",
-          "tableTo": "users",
-          "columnsFrom": [
-            "approved_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "users_secret_key_unique": {
-          "name": "users_secret_key_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "secret_key"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.journal_entries": {
       "name": "journal_entries",
       "schema": "",
@@ -2371,25 +1859,31 @@
           "primaryKey": false,
           "notNull": true
         },
+        "overrides": {
+          "name": "overrides",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
         "tenor": {
           "name": "tenor",
           "type": "integer",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "repayment_frequency": {
           "name": "repayment_frequency",
           "type": "repayment_frequency",
           "typeSchema": "public",
           "primaryKey": false,
-          "notNull": true,
-          "default": "'monthly'"
+          "notNull": false
         },
         "interest_rate": {
           "name": "interest_rate",
           "type": "numeric(5, 2)",
           "primaryKey": false,
-          "notNull": true,
+          "notNull": false,
           "default": "'0.00'"
         },
         "interest_rate_type": {
@@ -2397,8 +1891,7 @@
           "type": "interest_rate_type",
           "typeSchema": "public",
           "primaryKey": false,
-          "notNull": true,
-          "default": "'declining_balance'"
+          "notNull": false
         },
         "status": {
           "name": "status",
@@ -2413,45 +1906,40 @@
           "type": "charge_type",
           "typeSchema": "public",
           "primaryKey": false,
-          "notNull": true,
-          "default": "'fixed'"
+          "notNull": false
         },
         "charge_time": {
           "name": "charge_time",
           "type": "charge_time",
           "typeSchema": "public",
           "primaryKey": false,
-          "notNull": true,
-          "default": "'upfront'"
+          "notNull": false
         },
         "charge_value": {
           "name": "charge_value",
           "type": "numeric(12, 4)",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "moratorium_type": {
           "name": "moratorium_type",
           "type": "moratorium_type",
           "typeSchema": "public",
           "primaryKey": false,
-          "notNull": true,
-          "default": "'none'"
+          "notNull": false
         },
         "moratorium_period": {
           "name": "moratorium_period",
           "type": "integer",
           "primaryKey": false,
-          "notNull": true,
-          "default": 0
+          "notNull": false
         },
         "repayment_processing_strategy": {
           "name": "repayment_processing_strategy",
           "type": "repayment_processing_strategy",
           "typeSchema": "public",
           "primaryKey": false,
-          "notNull": false,
-          "default": "'principal_charge_interest'"
+          "notNull": false
         },
         "repayment_start_date": {
           "name": "repayment_start_date",
@@ -2487,7 +1975,7 @@
           "name": "income_gl_account_id",
           "type": "varchar(36)",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "fee_income_gl_account_id": {
           "name": "fee_income_gl_account_id",
@@ -2832,6 +2320,305 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.offices": {
+      "name": "offices",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "serial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "code": {
+          "name": "code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "is_head_office": {
+          "name": "is_head_office",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false,
+          "default": false
+        },
+        "parent_id": {
+          "name": "parent_id",
+          "type": "varchar(36)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "date_of_incorporation": {
+          "name": "date_of_incorporation",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "phone_number": {
+          "name": "phone_number",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "address_line1": {
+          "name": "address_line1",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "address_line2": {
+          "name": "address_line2",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "idx_offices_tenant_code_unique": {
+          "name": "idx_offices_tenant_code_unique",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "code",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_offices_tenant": {
+          "name": "idx_offices_tenant",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "offices_tenant_id_businesses_id_fk": {
+          "name": "offices_tenant_id_businesses_id_fk",
+          "tableFrom": "offices",
+          "tableTo": "businesses",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.roles": {
+      "name": "roles",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "varchar(36)",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "permissions": {
+          "name": "permissions",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{\"customer\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false},\"product\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false},\"account\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false},\"transaction\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false},\"lien\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false},\"loan\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"disburse\":false,\"repay\":false,\"approve\":false},\"ledger\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false},\"office\":{\"view\":false,\"create\":false,\"edit\":false},\"team\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false},\"role\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false},\"api\":{\"view\":false,\"create\":false,\"deactivate\":false,\"edit\":false},\"configuration\":{\"view\":false,\"create\":false,\"deactivate\":false,\"edit\":false}}'::jsonb"
+        },
+        "status": {
+          "name": "status",
+          "type": "role_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "varchar(36)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "approved_by": {
+          "name": "approved_by",
+          "type": "varchar(36)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "idx_roles_tenant_name_unique": {
+          "name": "idx_roles_tenant_name_unique",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "name",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_roles_tenant": {
+          "name": "idx_roles_tenant",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "roles_tenant_id_businesses_id_fk": {
+          "name": "roles_tenant_id_businesses_id_fk",
+          "tableFrom": "roles",
+          "tableTo": "businesses",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "roles_created_by_users_id_fk": {
+          "name": "roles_created_by_users_id_fk",
+          "tableFrom": "roles",
+          "tableTo": "users",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "roles_approved_by_users_id_fk": {
+          "name": "roles_approved_by_users_id_fk",
+          "tableFrom": "roles",
+          "tableTo": "users",
+          "columnsFrom": [
+            "approved_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.savings_details": {
       "name": "savings_details",
       "schema": "",
@@ -2847,6 +2634,13 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": true
+        },
+        "overrides": {
+          "name": "overrides",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
         },
         "target_amount": {
           "name": "target_amount",
@@ -3230,33 +3024,264 @@
         }
       },
       "isRLSEnabled": false
+    },
+    "public.users": {
+      "name": "users",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "varchar(36)",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "type": {
+          "name": "type",
+          "type": "user_type",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "user_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "email_address": {
+          "name": "email_address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "first_name": {
+          "name": "first_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_name": {
+          "name": "last_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "other_names": {
+          "name": "other_names",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "secret_key": {
+          "name": "secret_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "hashed_password": {
+          "name": "hashed_password",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ip_address": {
+          "name": "ip_address",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "is_otp_enabled": {
+          "name": "is_otp_enabled",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false,
+          "default": false
+        },
+        "role_id": {
+          "name": "role_id",
+          "type": "varchar(36)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "scopes": {
+          "name": "scopes",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "office_id": {
+          "name": "office_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "varchar(36)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "approved_by": {
+          "name": "approved_by",
+          "type": "varchar(36)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "idx_users_tenant_email_unique": {
+          "name": "idx_users_tenant_email_unique",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "email_address",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_users_tenant_type": {
+          "name": "idx_users_tenant_type",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "type",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "users_tenant_id_businesses_id_fk": {
+          "name": "users_tenant_id_businesses_id_fk",
+          "tableFrom": "users",
+          "tableTo": "businesses",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "users_role_id_roles_id_fk": {
+          "name": "users_role_id_roles_id_fk",
+          "tableFrom": "users",
+          "tableTo": "roles",
+          "columnsFrom": [
+            "role_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "users_office_id_offices_id_fk": {
+          "name": "users_office_id_offices_id_fk",
+          "tableFrom": "users",
+          "tableTo": "offices",
+          "columnsFrom": [
+            "office_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "users_created_by_users_id_fk": {
+          "name": "users_created_by_users_id_fk",
+          "tableFrom": "users",
+          "tableTo": "users",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "users_approved_by_users_id_fk": {
+          "name": "users_approved_by_users_id_fk",
+          "tableFrom": "users",
+          "tableTo": "users",
+          "columnsFrom": [
+            "approved_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "users_secret_key_unique": {
+          "name": "users_secret_key_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "secret_key"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
     }
   },
   "enums": {
-    "public.account_type": {
-      "name": "account_type",
-      "schema": "public",
-      "values": [
-        "savings",
-        "loan"
-      ]
-    },
-    "public.charge_type": {
-      "name": "charge_type",
-      "schema": "public",
-      "values": [
-        "fixed",
-        "percentage"
-      ]
-    },
-    "public.charge_time": {
-      "name": "charge_time",
-      "schema": "public",
-      "values": [
-        "upfront",
-        "installment"
-      ]
-    },
     "public.product_status": {
       "name": "product_status",
       "schema": "public",
@@ -3361,12 +3386,83 @@
         "credit"
       ]
     },
+    "public.journal_entry_status": {
+      "name": "journal_entry_status",
+      "schema": "public",
+      "values": [
+        "posted",
+        "pending",
+        "reversed"
+      ]
+    },
+    "public.lien_status": {
+      "name": "lien_status",
+      "schema": "public",
+      "values": [
+        "active",
+        "released",
+        "voided",
+        "pending_approval"
+      ]
+    },
+    "public.loan_status": {
+      "name": "loan_status",
+      "schema": "public",
+      "values": [
+        "active",
+        "pending",
+        "disbursed",
+        "paid_off",
+        "defaulted",
+        "written_off",
+        "approved",
+        "declined"
+      ]
+    },
+    "public.loan_schedule_status": {
+      "name": "loan_schedule_status",
+      "schema": "public",
+      "values": [
+        "scheduled",
+        "pending_approval",
+        "pending",
+        "paid",
+        "partially_paid",
+        "overdue",
+        "waived"
+      ]
+    },
     "public.role_status": {
       "name": "role_status",
       "schema": "public",
       "values": [
         "active",
         "inactive"
+      ]
+    },
+    "public.transaction_category": {
+      "name": "transaction_category",
+      "schema": "public",
+      "values": [
+        "transfer",
+        "deposit",
+        "withdrawal",
+        "fee",
+        "interest",
+        "refund",
+        "reversal"
+      ]
+    },
+    "public.transaction_status": {
+      "name": "transaction_status",
+      "schema": "public",
+      "values": [
+        "successful",
+        "failed",
+        "pending",
+        "processing",
+        "reversed",
+        "pending_approval"
       ]
     },
     "public.user_api_scope": {
@@ -3406,6 +3502,33 @@
         "api"
       ]
     },
+    "public.account_type": {
+      "name": "account_type",
+      "schema": "public",
+      "values": [
+        "savings",
+        "current",
+        "fixed_deposit",
+        "loan",
+        "financing"
+      ]
+    },
+    "public.charge_type": {
+      "name": "charge_type",
+      "schema": "public",
+      "values": [
+        "fixed",
+        "percentage"
+      ]
+    },
+    "public.charge_time": {
+      "name": "charge_time",
+      "schema": "public",
+      "values": [
+        "upfront",
+        "installment"
+      ]
+    },
     "public.currency_type": {
       "name": "currency_type",
       "schema": "public",
@@ -3414,45 +3537,12 @@
         "usd"
       ]
     },
-    "public.journal_entry_status": {
-      "name": "journal_entry_status",
-      "schema": "public",
-      "values": [
-        "posted",
-        "pending",
-        "reversed"
-      ]
-    },
-    "public.lien_status": {
-      "name": "lien_status",
-      "schema": "public",
-      "values": [
-        "active",
-        "released",
-        "voided",
-        "pending_approval"
-      ]
-    },
     "public.interest_rate_type": {
       "name": "interest_rate_type",
       "schema": "public",
       "values": [
         "flat",
         "declining_balance"
-      ]
-    },
-    "public.loan_status": {
-      "name": "loan_status",
-      "schema": "public",
-      "values": [
-        "active",
-        "pending",
-        "disbursed",
-        "paid_off",
-        "defaulted",
-        "written_off",
-        "approved",
-        "declined"
       ]
     },
     "public.moratorium_type": {
@@ -3486,44 +3576,6 @@
         "interest_charge_principal",
         "interest_principal_charge",
         "principal_interest_charge"
-      ]
-    },
-    "public.loan_schedule_status": {
-      "name": "loan_schedule_status",
-      "schema": "public",
-      "values": [
-        "scheduled",
-        "pending_approval",
-        "pending",
-        "paid",
-        "partially_paid",
-        "overdue",
-        "waived"
-      ]
-    },
-    "public.transaction_category": {
-      "name": "transaction_category",
-      "schema": "public",
-      "values": [
-        "transfer",
-        "deposit",
-        "withdrawal",
-        "fee",
-        "interest",
-        "refund",
-        "reversal"
-      ]
-    },
-    "public.transaction_status": {
-      "name": "transaction_status",
-      "schema": "public",
-      "values": [
-        "successful",
-        "failed",
-        "pending",
-        "processing",
-        "reversed",
-        "pending_approval"
       ]
     }
   },

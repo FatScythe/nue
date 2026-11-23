@@ -9,11 +9,10 @@ import moment from 'moment';
 import { uuidv7 } from 'uuidv7';
 
 import {
+  AccountProductStatus,
+  AccountProductType,
   AccountRepository,
-  // AccountProducts,
-  // AccountProductStatus,
   AccountStatus,
-  AccountType,
   ChargeCalculationType,
   ChargeTime,
   CustomerRepository,
@@ -30,6 +29,7 @@ import {
 } from '@libs/database';
 import * as schema from '@libs/database/drizzle/schemas';
 import {
+  AccountProducts,
   Accounts,
   Customers,
   GeneralLedgers,
@@ -60,9 +60,7 @@ import {
   CreateSavingsAccountDto,
   CreateSavingsAcctRespDto,
   GetAccountsQueryDto,
-  LoanDetailsRespDto,
   PaginatedAccountsRespDto,
-  SavingsDetailsRespDto,
 } from './dto';
 
 @Injectable()
@@ -82,6 +80,7 @@ export class AccountService {
 
   async createSavingsAccount(dto: CreateSavingsAccountDto, user: CoreReqUser) {
     const { tenantId } = user;
+
     const customer = await this.customerRepo.findOne({
       where: and(
         eq(Customers.id, dto.customerId),
@@ -104,58 +103,77 @@ export class AccountService {
       });
     }
 
-    const glCodes = [dto.depositGlCode, dto.feeGlCode, dto.cashGlCode].filter(
-      Boolean,
-    ) as string[];
-
-    const glAccounts = await this.generalLedgerRepo.findAll({
+    // fetch the account product to inherit its bound General Ledger accounts...
+    const accountProduct = await this.db.query.AccountProducts.findFirst({
       where: and(
-        inArray(GeneralLedgers.code, glCodes),
-        eq(GeneralLedgers.tenantId, tenantId!),
-        isNull(GeneralLedgers.deletedAt),
+        eq(AccountProducts.id, dto.productId),
+        eq(AccountProducts.tenantId, tenantId!),
       ),
-      selectFn: (glTable) => ({
-        id: glTable.id,
-        code: glTable.code,
-      }),
+      columns: {
+        id: true,
+        type: true,
+        controlGlAccountId: true,
+        feeIncomeGlAccountId: true,
+      },
     });
 
-    const feeGlCode = dto.feeGlCode;
-
-    const depositGlId =
-      glAccounts.find((acc) => acc.code === dto.depositGlCode)?.id ?? null;
-    const feeGlId = feeGlCode
-      ? (glAccounts.find((acc) => acc.code === feeGlCode)?.id ?? null)
-      : null;
-    const cashGlId = dto.cashGlCode
-      ? (glAccounts.find((acc) => acc.code === dto.cashGlCode)?.id ?? null)
-      : null;
-
-    if (!depositGlId)
+    if (!accountProduct) {
       throw new ApiException(
         ApiErrorCode.BadRequest,
-        'invalid deposit gl code',
-        {
-          error_code: 'CSA002',
-        },
+        'invalid account product id',
+        { error_code: 'CSA002' },
       );
+    }
 
-    if (feeGlCode && !feeGlId)
-      throw new ApiException(ApiErrorCode.BadRequest, 'invalid fee gl code', {
-        error_code: 'CSA003',
-      });
+    if (accountProduct.type !== AccountProductType.Savings) {
+      throw new ApiException(
+        ApiErrorCode.BadRequest,
+        'selected product is not a savings account product',
+        { error_code: 'CSA003' },
+      );
+    }
 
+    if (!accountProduct.controlGlAccountId) {
+      throw new ApiException(
+        ApiErrorCode.InternalServerError,
+        'account product is missing a control GL account mapping',
+        { error_code: 'CSA004' },
+      );
+    }
+
+    // if an opening balance is provided, resolve the default cash/vault GL account...
     const openingBalanceMajor = dto.openingBalance ?? '0';
     const hasOpeningBalance = this.calc.isGreaterThan(openingBalanceMajor, '0');
 
-    if (hasOpeningBalance && !cashGlId) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'cash gl code is required when opening balance is provided',
-        {
-          error_code: 'CSA004',
-        },
-      );
+    let cashGlId: string | null = null;
+
+    if (hasOpeningBalance) {
+      if (!dto.cashGlCode) {
+        throw new ApiException(
+          ApiErrorCode.BadRequest,
+          'please provide cash gl code',
+          { error_code: 'CSA005' },
+        );
+      }
+
+      const defaultCashGl = await this.generalLedgerRepo.findOne({
+        where: and(
+          eq(GeneralLedgers.code, dto.cashGlCode),
+          eq(GeneralLedgers.tenantId, tenantId!),
+          isNull(GeneralLedgers.deletedAt),
+        ),
+        selectFn: (gl) => ({ id: gl.id }),
+      });
+
+      if (!defaultCashGl) {
+        throw new ApiException(
+          ApiErrorCode.BadRequest,
+          'default cash vault GL account not found for opening balance funding',
+          { error_code: 'CSA005' },
+        );
+      }
+
+      cashGlId = defaultCashGl.id;
     }
 
     return await this.db.transaction(async (tx) => {
@@ -173,12 +191,14 @@ export class AccountService {
           customerId: String(customer.id),
           officeId: Number(customer.officeId),
           tenantId: user.tenantId!,
-          controlGlAccountId: depositGlId,
           userId: user.id,
-          type: AccountType.Savings,
-          openingBalance: openingBalanceMajor,
+          productId: dto.productId,
+          productType: AccountProductType.Savings,
+          openingBalanceMajor,
+          openingCashGlId: cashGlId,
           status: dto.activate ? AccountStatus.Active : AccountStatus.Pending,
           createdAt: transactionAt,
+          isProductChecked: true,
         },
         tx,
       );
@@ -200,7 +220,6 @@ export class AccountService {
             ? moment(dto.lockPeriodEnd, DATE_FORMAT).endOf('day').toDate()
             : null,
           withdrawalCountThisMonth: 0,
-          ...(feeGlId && { feeIncomeGlAccountId: feeGlId }),
         },
         tx,
       );
@@ -324,13 +343,81 @@ export class AccountService {
   async createLoanAccount(dto: CreateLoanAccountDto, user: CoreReqUser) {
     const { tenantId } = user;
 
-    // validate loan processing charge details and GL requirements...
-    this.validateLoanChargeDetails({
-      principalAmount: dto.principalAmount,
+    // fetch and validate the account product template to inherit GL mappings and limits...
+    const accountProduct = await this.db.query.AccountProducts.findFirst({
+      where: and(
+        eq(AccountProducts.id, dto.productId),
+        eq(AccountProducts.tenantId, tenantId!),
+      ),
+      columns: {
+        id: true,
+        type: true,
+        status: true,
+        controlGlAccountId: true,
+        incomeGlAccountId: true,
+        feeIncomeGlAccountId: true,
+        minAmount: true,
+        maxAmount: true,
+        minTenor: true,
+        maxTenor: true,
+      },
+    });
+
+    if (!accountProduct) {
+      throw new ApiException(
+        ApiErrorCode.BadRequest,
+        'invalid account product id',
+        { error_code: 'CLA001' },
+      );
+    }
+
+    if (accountProduct.type !== AccountProductType.Loan) {
+      throw new ApiException(
+        ApiErrorCode.BadRequest,
+        'selected product is not a loan account product',
+        { error_code: 'CLA002' },
+      );
+    }
+
+    if (accountProduct.status !== AccountProductStatus.Active) {
+      throw new ApiException(
+        ApiErrorCode.BadRequest,
+        'invalid product status',
+        {
+          error_code: 'CLA003',
+          status: accountProduct.status,
+        },
+      );
+    }
+
+    if (!accountProduct.controlGlAccountId) {
+      throw new ApiException(
+        ApiErrorCode.InternalServerError,
+        'loan account product is missing a control GL account mapping',
+        { error_code: 'CLA004' },
+      );
+    }
+
+    if (!accountProduct.incomeGlAccountId) {
+      throw new ApiException(
+        ApiErrorCode.InternalServerError,
+        'loan account product is missing an income GL account mapping',
+        { error_code: 'CLA005' },
+      );
+    }
+
+    // validate loan product limits and charge details in one unified step...
+    this.gAccountService.validateLoanAccountParameters({
+      principalAmountMajor: dto.principalAmount,
+      tenor: dto.tenor,
       chargeValue: dto.chargeValue,
       chargeCalculationType: dto.chargeCalculationType,
       chargeTime: dto.chargeTime,
-      feeGlCodeOrId: dto.feeGlCode,
+      feeGlCodeOrId: accountProduct.feeIncomeGlAccountId,
+      productMinAmount: accountProduct.minAmount,
+      productMaxAmount: accountProduct.maxAmount,
+      productMinTenor: accountProduct.minTenor,
+      productMaxTenor: accountProduct.maxTenor,
     });
 
     const customer = await this.customerRepo.findOne({
@@ -351,7 +438,7 @@ export class AccountService {
 
     if (!customer) {
       throw new ApiException(ApiErrorCode.BadRequest, 'customer not found', {
-        error_code: 'CLA005',
+        error_code: 'CLA006',
       });
     }
 
@@ -377,59 +464,10 @@ export class AccountService {
         throw new ApiException(
           ApiErrorCode.BadRequest,
           'one or more linked accounts were not found or do not belong to this customer',
-          { error_code: 'CLA006' },
+          { error_code: 'CLA007' },
         );
       }
     }
-
-    const glCodes = Array.from(
-      new Set(
-        [dto.loanGlCode, dto.incomeGlCode, dto.feeGlCode].filter(
-          Boolean,
-        ) as string[],
-      ),
-    );
-
-    const glAccounts = await this.generalLedgerRepo.findAll({
-      where: and(
-        inArray(GeneralLedgers.code, glCodes),
-        eq(GeneralLedgers.tenantId, tenantId!),
-        isNull(GeneralLedgers.deletedAt),
-      ),
-      selectFn: (glTable) => ({
-        id: glTable.id,
-        code: glTable.code,
-      }),
-    });
-
-    const feeGlCode = dto.feeGlCode;
-
-    const loanGlId =
-      glAccounts.find((acc) => acc.code === dto.loanGlCode)?.id ?? null;
-    const incomeGlId =
-      glAccounts.find((acc) => acc.code === dto.incomeGlCode)?.id ?? null;
-    const feeGlId = feeGlCode
-      ? (glAccounts.find((acc) => acc.code === feeGlCode)?.id ?? null)
-      : null;
-
-    if (!loanGlId)
-      throw new ApiException(ApiErrorCode.BadRequest, 'invalid loan gl code', {
-        error_code: 'CLA007',
-      });
-
-    if (!incomeGlId)
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'invalid income gl code',
-        {
-          error_code: 'CLA008',
-        },
-      );
-
-    if (feeGlCode && !feeGlId)
-      throw new ApiException(ApiErrorCode.BadRequest, 'invalid fee gl code', {
-        error_code: 'CLA009',
-      });
 
     let accountId: string | null = null,
       accountNumber: string | null = null;
@@ -442,14 +480,15 @@ export class AccountService {
       const createdAccount = await this.createAccountRecord(
         {
           tenantId: user.tenantId!,
+          productId: dto.productId,
+          productType: AccountProductType.Loan,
           customerId: String(customer.id),
-          controlGlAccountId: loanGlId,
-          type: AccountType.Loan,
           accountName,
           officeId: Number(customer.officeId),
           userId: user.id,
           status: AccountStatus.Pending,
-          openingBalance: '0',
+          openingBalanceMajor: '0',
+          isProductChecked: true, // product already validated above...
           ...(dto.createdDate && {
             createdAt: moment(dto.createdDate, DATE_FORMAT).toDate(),
           }),
@@ -480,8 +519,10 @@ export class AccountService {
           repaymentProcessingStrategy:
             dto.repaymentProcessingStrategy || RepaymentProcessingStrategy.PCI,
           moratoriumPeriod: dto.moratoriumPeriod || 0,
-          incomeGlAccountId: incomeGlId,
-          ...(feeGlCode && { feeIncomeGlAccountId: feeGlId }),
+          incomeGlAccountId: accountProduct.incomeGlAccountId!,
+          ...(accountProduct.feeIncomeGlAccountId && {
+            feeIncomeGlAccountId: accountProduct.feeIncomeGlAccountId,
+          }),
           repaymentStartDate: this.calculateRepaymentNextDate(
             moment(dto.createdDate),
             dto.repaymentFrequency,
@@ -498,7 +539,7 @@ export class AccountService {
       throw new ApiException(
         ApiErrorCode.InternalServerError,
         'failed to create loan account record',
-        { error_code: 'CLA010' },
+        { error_code: 'CLA008' },
         HttpStatus.INTERNAL_SERVER_ERROR,
       );
     }
@@ -513,9 +554,10 @@ export class AccountService {
     const page = query.page || 1;
     const limit = query.limit || 10;
     const offset = (page - 1) * limit;
+    const tenantId = user.tenantId!;
 
     const conditions = [
-      eq(Accounts.tenantId, user.tenantId!),
+      eq(Accounts.tenantId, tenantId),
       isNull(Accounts.deletedAt),
     ];
 
@@ -557,21 +599,113 @@ export class AccountService {
       .offset(offset)
       .orderBy(desc(Accounts.createdAt));
 
-    // convert balance to number for presentation...
-    const formattedData = accountsList.map((acc) => {
-      // calculate available balance: (bookBalance - lienAmount) + overdraftLimit....
-      const overdraftLimit = BigInt('0');
-      const availableBalance = this.calc.add(
-        this.calc.subtract(acc.bookBalance, acc.lienAmount),
-        overdraftLimit,
-      );
+    // batch-prefetch products and loan/savings details for the current page to avoid N+1 queries...
+    const productIds = Array.from(
+      new Set(
+        accountsList.map((acc) => acc.productId).filter(Boolean) as string[],
+      ),
+    );
 
-      return {
-        ...acc,
-        availableBalance: this.calc.toMajorStr(availableBalance, this.DP),
-        bookBalance: this.calc.toMajorStr(acc.bookBalance, this.DP),
-      };
-    });
+    const loanAccountIds = accountsList
+      .filter((acc) => acc.type === AccountProductType.Loan)
+      .map((acc) => acc.id);
+
+    const savingsAccountIds = accountsList
+      .filter((acc) => acc.type === AccountProductType.Savings)
+      .map((acc) => acc.id);
+
+    const [productsList, loanDetailsList, savingsDetailsList] =
+      await Promise.all([
+        productIds.length > 0
+          ? this.db
+              .select()
+              .from(AccountProducts)
+              .where(
+                and(
+                  inArray(AccountProducts.id, productIds),
+                  eq(AccountProducts.tenantId, tenantId),
+                ),
+              )
+          : (Promise.resolve(
+              [],
+            ) as unknown as (typeof AccountProducts.$inferSelect)[]),
+        loanAccountIds.length > 0
+          ? this.db
+              .select()
+              .from(LoanDetails)
+              .where(
+                and(
+                  inArray(LoanDetails.accountId, loanAccountIds),
+                  eq(LoanDetails.tenantId, tenantId),
+                ),
+              )
+          : (Promise.resolve(
+              [],
+            ) as unknown as (typeof LoanDetails.$inferSelect)[]),
+        savingsAccountIds.length > 0
+          ? this.db
+              .select()
+              .from(SavingsDetails)
+              .where(
+                and(
+                  inArray(SavingsDetails.accountId, savingsAccountIds),
+                  eq(SavingsDetails.tenantId, tenantId),
+                ),
+              )
+          : (Promise.resolve(
+              [],
+            ) as unknown as (typeof SavingsDetails.$inferSelect)[]),
+      ]);
+
+    const productMap = new Map(productsList.map((p) => [p.id, p]));
+    const loanDetailsMap = new Map(
+      loanDetailsList.map((d) => [d.accountId, d]),
+    );
+    const savingsDetailsMap = new Map(
+      savingsDetailsList.map((d) => [d.accountId, d]),
+    );
+
+    // resolve config, details, and available balance per account using pre-fetched maps...
+    const formattedData = await Promise.all(
+      accountsList.map(async (acc) => {
+        const prefetchedProduct = acc.productId
+          ? (productMap.get(acc.productId) ?? null)
+          : null;
+
+        const prefetchedDetails =
+          acc.type === AccountProductType.Loan
+            ? (loanDetailsMap.get(acc.id) ?? null)
+            : acc.type === AccountProductType.Savings
+              ? (savingsDetailsMap.get(acc.id) ?? null)
+              : null;
+
+        const { loanDetails, savingsDetails } =
+          await this.gAccountService.resolveAccountDetailsWithConfig({
+            accountId: acc.id,
+            tenantId,
+            account: acc,
+            product: prefetchedProduct,
+            accountDetails: prefetchedDetails,
+            tx: this.db,
+          });
+
+        const availableBalance =
+          await this.gAccountService.resolveAvailableBalance({
+            account: acc,
+            product: prefetchedProduct,
+            accountDetails: savingsDetails ?? loanDetails,
+            tx: this.db,
+          });
+
+        return {
+          ...acc,
+          availableBalance: this.calc.toMajorStr(availableBalance, this.DP),
+          bookBalance: this.calc.toMajorStr(acc.bookBalance, this.DP),
+          savingsDetails,
+          loanDetails,
+        };
+      }),
+    );
 
     return plainToInstance(PaginatedAccountsRespDto, {
       data: formattedData,
@@ -597,86 +731,24 @@ export class AccountService {
       );
     }
 
-    let accLoanDetails: LoanDetailsRespDto | null = null;
-    let accSavingsDetails: SavingsDetailsRespDto | null = null;
+    const {
+      loanDetails: accLoanDetails,
+      savingsDetails: accSavingsDetails,
+      product,
+    } = await this.gAccountService.resolveAccountDetailsWithConfig({
+      accountId,
+      tenantId: user.tenantId!,
+      account,
+      tx: this.db,
+    });
 
-    // Conditionally fetch loan details if account is of type 'Loan'
-    if (account.type === AccountType.Loan) {
-      const rawLoan = await this.db.query.LoanDetails.findFirst({
-        where: and(
-          eq(LoanDetails.accountId, account.id),
-          eq(LoanDetails.tenantId, user.tenantId!),
-        ),
-      });
-
-      if (rawLoan) {
-        const {
-          moratoriumPeriod,
-          moratoriumType,
-          repaymentFrequency,
-          repaymentStartDate,
-          status,
-          tenor,
-          closedAt,
-          disbursedAt,
-          repaymentProcessingStrategy,
-        } = rawLoan;
-
-        accLoanDetails = {
-          moratoriumPeriod,
-          moratoriumType,
-          repaymentFrequency,
-          repaymentStartDate,
-          repaymentProcessingStrategy:
-            repaymentProcessingStrategy || RepaymentProcessingStrategy.PCI,
-          status,
-          tenor,
-          principalAmount: this.calc.toMajorStr(
-            rawLoan.principalAmount,
-            this.DP,
-          ),
-          outstandingBalance: this.calc.toMajorStr(
-            rawLoan.outstandingBalance,
-            2,
-          ),
-          chargeValue: this.calc.toMajorStr(rawLoan.chargeValue, this.DP),
-          chargeCalculationType: rawLoan.chargeCalculationType,
-          chargeTime: rawLoan.chargeTime,
-          interestRate: this.calc.toMajor(rawLoan.interestRate, this.DP),
-          closedAt: closedAt || undefined,
-          disbursedAt: disbursedAt || undefined,
-        };
-      }
-    }
-
-    // Conditionally fetch savings details if account is of type 'Savings'
-    if (account.type === AccountType.Savings) {
-      const rawSavings = await this.db.query.SavingsDetails.findFirst({
-        where: and(
-          eq(SavingsDetails.accountId, account.id),
-          eq(SavingsDetails.tenantId, user.tenantId!),
-        ),
-      });
-
-      if (rawSavings) {
-        accSavingsDetails = {
-          ...rawSavings,
-          targetAmount: rawSavings.targetAmount
-            ? this.calc.toMajorStr(rawSavings.targetAmount, this.DP)
-            : null,
-          // interestRate: rawSavings.interestRate // TODO: Add this maybe?
-          //   ? Number(rawSavings.interestRate)
-          //   : 0,
-        };
-      }
-    }
-
-    // calculate available balance: (bookBalance - lienAmount) + overdraftLimit....
-    const overdraftLimit = BigInt('0');
-    const availableBalance = this.calc.add(
-      this.calc.subtract(account.bookBalance, account.lienAmount),
-      overdraftLimit,
-    );
+    // calculate available balance...
+    const availableBalance = this.gAccountService.resolveAvailableBalance({
+      account,
+      product,
+      accountDetails: accSavingsDetails,
+      tx: this.db,
+    });
 
     const result = {
       ...account,
@@ -859,19 +931,19 @@ export class AccountService {
     data: {
       tenantId: number;
       customerId: string;
-      controlGlAccountId: string;
-      type?: AccountType;
       accountName: string;
       officeId: number;
       userId: string;
-      // productId?: number;
-      // productType?: AccountProducts;
+      productId: string;
+      productType: AccountProductType;
       status?: AccountStatus;
       createdAt?: Date;
       externalId?: string;
-      openingBalance?: string;
       pnd?: boolean;
       pnc?: boolean;
+      isProductChecked?: boolean;
+      openingBalanceMajor?: string;
+      openingCashGlId?: string | null;
     },
     tx?: DBTransaction,
   ) {
@@ -884,23 +956,78 @@ export class AccountService {
       dbClient,
     );
 
-    const balance = this.calc.toMinor(data.openingBalance || 0);
+    // if product type is passed don't check product else check, but for loan verify productId or custom data...
+    let accountProduct:
+      | {
+          id: string;
+          status: AccountProductStatus;
+          type: AccountProductType;
+        }
+      | undefined = undefined;
+
+    const shouldCheckProduct =
+      !data.isProductChecked || data.productType === AccountProductType.Loan;
+
+    if (shouldCheckProduct) {
+      accountProduct = await dbClient.query.AccountProducts.findFirst({
+        where: and(
+          eq(AccountProducts.id, data.productId),
+          eq(AccountProducts.tenantId, data.tenantId),
+        ),
+        columns: { id: true, type: true, status: true },
+      });
+
+      if (!accountProduct) {
+        throw new ApiException(
+          ApiErrorCode.BadRequest,
+          'invalid account product id',
+          { error_code: 'CAR001', productId: data.productId },
+        );
+      }
+
+      if (accountProduct.type !== data.productType) {
+        throw new ApiException(
+          ApiErrorCode.InternalServerError,
+          'invalid account product type',
+          { error_code: 'CAR002', type: accountProduct.type },
+        );
+      }
+
+      if (accountProduct.status !== AccountProductStatus.Active) {
+        throw new ApiException(
+          ApiErrorCode.BadRequest,
+          'invalid product status',
+          {
+            error_code: 'CAR003',
+            status: accountProduct.status,
+          },
+        );
+      }
+    }
+
+    const balance = this.calc.toMinor(data.openingBalanceMajor || 0);
+    if (this.calc.isGreaterThan(balance, 0n) && !data.openingCashGlId) {
+      throw new ApiException(
+        ApiErrorCode.BadRequest,
+        'please provide opening balance cash gl',
+        { error_code: 'CAR004' },
+      );
+    }
 
     const createdAt = data.createdAt || new Date();
     // insert into db via repository layer...
     const account = await this.accountRepo.create(
       {
         tenantId: data.tenantId,
-        // productId: data.productId,
-        controlGlAccountId: data.controlGlAccountId,
-        type: data.type || AccountType.Savings,
+        productId: data.productId,
+        type: data.productType,
         customerId: data.customerId,
         accountName: data.accountName,
         accountNumber,
         officeId: data.officeId,
         lienAmount: BigInt('0'),
         postNoCredit: data.pnc || false,
-        postNoDebit: data.pnc || false,
+        postNoDebit: data.pnd || false,
         bookBalance: balance,
         status: data.status || AccountStatus.Pending,
         approvedBy: data.userId,
@@ -915,8 +1042,8 @@ export class AccountService {
     if (!account) {
       throw new ApiException(
         ApiErrorCode.InternalServerError,
-        'CAR001: Failed to create account record',
-        { error_code: 'CAR001' },
+        'failed to create account record',
+        { error_code: 'CAR005' },
       );
     }
 
@@ -943,182 +1070,4 @@ export class AccountService {
         return nextDate.add(1, 'month');
     }
   }
-
-  /**
-   * validates processing fee caps, calculation types, gl account requirements,
-   * and net disbursement thresholds across loan creation and details updates
-   */
-  validateLoanChargeDetails({
-    principalAmount,
-    chargeValue,
-    chargeCalculationType,
-    chargeTime,
-    feeGlCodeOrId,
-  }: {
-    principalAmount: string;
-    chargeValue?: string;
-    chargeCalculationType?: ChargeCalculationType;
-    chargeTime?: ChargeTime;
-    feeGlCodeOrId?: string | null;
-  }) {
-    // skip validation if no charge value is provided or charge is 0
-    if (!chargeValue || !this.calc.isGreaterThan(chargeValue, '0')) {
-      return;
-    }
-
-    const chargeType = chargeCalculationType ?? ChargeCalculationType.Fixed;
-    const time = chargeTime ?? ChargeTime.Upfront;
-
-    // require feeGlCode or existing feeIncomeGlAccountId whenever a non-zero charge is configured...
-    if (!feeGlCodeOrId) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'feeGlCode is required when a processing charge is specified',
-        { error_code: 'VLC000' },
-      );
-    }
-
-    // compute the evaluated fee amount in major currency units based on calculation type...
-    let evaluatedFeeAmount: string;
-
-    if (chargeType === ChargeCalculationType.Percentage) {
-      // validate percentage rate bounds (0% to 100%)
-      if (!this.calc.isWithinRange(chargeValue, '0', '100')) {
-        throw new ApiException(
-          ApiErrorCode.BadRequest,
-          'charge percentage rate must be between 0% and 100%',
-          { error_code: 'VLC001' },
-        );
-      }
-
-      // evaluatedFee = principalAmount * (chargeValue / 100)...
-      const feeDecimalRate = this.calc.divide(chargeValue, '100');
-      evaluatedFeeAmount = this.calc.multiply(principalAmount, feeDecimalRate);
-    } else {
-      // Fixed amount in major currency
-      evaluatedFeeAmount = chargeValue;
-    }
-
-    // ensure total fee is strictly less than principal...
-    if (this.calc.isGreaterThanOrEqual(evaluatedFeeAmount, principalAmount)) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'processing fee cannot be equal to or exceed the loan principal amount',
-        { error_code: 'VLC002' },
-      );
-    }
-
-    // cap fee at a maximum percentage limit (e.g., 10% of principal)...
-    const MAX_FEE_PERCENTAGE = '0.1'; // 10%
-    const maxAllowedFee = this.calc.multiply(
-      principalAmount,
-      MAX_FEE_PERCENTAGE,
-    );
-
-    if (this.calc.isGreaterThan(evaluatedFeeAmount, maxAllowedFee)) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'processing fee cannot exceed 10% of the loan principal amount',
-        { error_code: 'VLC003' },
-      );
-    }
-
-    // chargeTime specific guards...
-    if (time === ChargeTime.Upfront) {
-      // verify net disbursement amount (principal - upfront fee) remains positive
-      const netDisbursement = this.calc.subtract(
-        principalAmount,
-        evaluatedFeeAmount,
-      );
-
-      if (this.calc.isLessThanOrEqual(netDisbursement, '0')) {
-        throw new ApiException(
-          ApiErrorCode.BadRequest,
-          'upfront fee reduces net disbursement proceeds to zero or below',
-          { error_code: 'VLC004' },
-        );
-      }
-    }
-  }
-
-  // async createSavingsAccount(dto: CreateAccountDto, user: CoreReqUser) {
-  //   const dbClient = this.db;
-
-  //   // fetch and verify customer...
-  //   const customer = await dbClient.query.Customers.findFirst({
-  //     where: and(
-  //       eq(Customers.id, dto.customerId),
-  //       eq(Customers.tenantId, user.tenantId!),
-  //     ),
-  //     columns: {
-  //       status: true,
-  //       officeId: true,
-  //       firstName: true,
-  //       lastName: true,
-  //       businessName: true,
-  //       type: true,
-  //     },
-  //   });
-
-  //   if (!customer) {
-  //     throw new ApiException(ApiErrorCode.BadRequest, 'customer not found', {
-  //       error_code: 'CSA001',
-  //     });
-  //   }
-
-  //   if (customer.status !== CustomerStatus.Active) {
-  //     throw new ApiException(
-  //       ApiErrorCode.BadRequest,
-  //       'customer is not active',
-  //       {
-  //         error_code: 'CSA002',
-  //       },
-  //     );
-  //   }
-
-  //   /*
-  //   // verify account product...
-  //   const product = await dbClient.query.accountProducts.findFirst({
-  //     where: and(
-  //       eq(schema.accountProducts.id, dto.productId),
-  //       eq(schema.accountProducts.tenantId, user.tenantId!),
-  //     ),
-  //     columns: { status: true },
-  //   });
-
-  //   if (!product || product.status !== AccountProductStatus.Active) {
-  //     throw new ApiException(ApiErrorCode.BadRequest, 'product unavailable', {
-  //       error_code: 'CSA003',
-  //     });
-  //   }
-  //   */
-
-  //   // resolve effective data...
-  //   const effectiveOfficeId = customer.officeId;
-  //   const effectiveAccountName =
-  //     dto.accountName ||
-  //     (customer.type === CustomerType.Individual
-  //       ? `${customer.firstName} ${customer.lastName}`.trim()
-  //       : customer.businessName!);
-
-  //   //  create the record...
-  //   const result = await this.createAccountRecord({
-  //     tenantId: user.tenantId!,
-  //     customerId: dto.customerId,
-  //     // productId: dto.productId, // Product feature temporarily bypassed
-  //     type: AccountType.Savings,
-  //     accountName: effectiveAccountName,
-  //     officeId: effectiveOfficeId,
-  //     userId: user.id,
-  //     // productType: AccountProducts.Savings,
-  //     status: dto.activate ? AccountStatus.Active : AccountStatus.Pending,
-  //     createdAt: dto.createdDate ? moment(dto.createdDate).toDate() : undefined,
-  //     openingBalance: dto.openingBalance,
-  //   });
-
-  //   return plainToInstance(CreateSavingsAcctRespDto, {
-  //     savingsId: result.accountId,
-  //     accountNumber: result.accountNumber,
-  //   });
-  // }
 }

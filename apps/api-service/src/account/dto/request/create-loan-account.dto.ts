@@ -8,7 +8,6 @@ import {
   IsOptional,
   IsString,
   IsUUID,
-  Length,
   Max,
   Min,
 } from 'class-validator';
@@ -17,20 +16,26 @@ import moment from 'moment';
 import {
   ChargeCalculationType,
   ChargeTime,
+  DEFAULT_ACC_PRODUCT_LOAN_ID,
   DEFAULT_BUSINESS_CUSTOMER_ID,
   InterestRateType,
   LoanRepaymentFrequency,
   MoratoriumType,
   RepaymentProcessingStrategy,
 } from '@libs/database';
-import {
-  DATE_FORMAT,
-  IsNumericString,
-  IsValidDate,
-  IsValidReference,
-} from '@libs/common';
+import { DATE_FORMAT, IsNumericString, IsValidDate } from '@libs/common';
 
 export class CreateLoanAccountDto {
+  @ApiPropertyOptional({
+    description: 'Product Id for loan account to be created',
+    default: null,
+    example: DEFAULT_ACC_PRODUCT_LOAN_ID,
+  })
+  @IsNotEmpty()
+  @IsString()
+  @IsUUID('7')
+  productId: string;
+
   @ApiProperty({
     description: 'Target Customer ID',
     example: DEFAULT_BUSINESS_CUSTOMER_ID,
@@ -121,14 +126,6 @@ export class CreateLoanAccountDto {
   @IsOptional()
   moratoriumPeriod?: number;
 
-  // @ApiPropertyOptional({
-  //   description: 'Activate account immediately upon creation',
-  //   default: false,
-  //   example: true,
-  // })
-  // @IsOptional()
-  // activate?: boolean = false;
-
   @ApiPropertyOptional({
     example: moment().format(DATE_FORMAT),
     description: 'Override creation date (YYYY-MM-DD)',
@@ -153,25 +150,6 @@ export class CreateLoanAccountDto {
   @IsOptional()
   repaymentAccountId?: string;
 
-  @ApiProperty({
-    example: '9041',
-    description:
-      'Loan account control gl code where loan amount is disbursed from',
-  })
-  @IsValidReference()
-  @Length(1, 10)
-  @IsNotEmpty()
-  loanGlCode: string;
-
-  @ApiProperty({
-    example: '9071',
-    description: 'Loan account income gl code',
-  })
-  @IsValidReference()
-  @Length(1, 10)
-  @IsNotEmpty()
-  incomeGlCode: string;
-
   @ApiPropertyOptional({
     enum: InterestRateType,
     example: InterestRateType.DecliningBalance,
@@ -180,14 +158,4 @@ export class CreateLoanAccountDto {
   @IsEnum(InterestRateType)
   @IsOptional()
   interestRateType?: InterestRateType;
-
-  @ApiProperty({
-    example: '3310',
-    description:
-      'Loan fees income gl account code where loan fee is disbursed to',
-  })
-  @IsValidReference()
-  @Length(1, 10)
-  @IsOptional()
-  feeGlCode?: string;
 }

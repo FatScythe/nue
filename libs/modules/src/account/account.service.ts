@@ -1,9 +1,25 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 
-import { and, count, eq } from 'drizzle-orm';
+import { and, count, eq, isNull } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
-import { Accounts, AccountStatus, AccountType } from '@libs/database';
+import {
+  AccountOverrideEntry,
+  AccountProducts,
+  AccountProductType,
+  Accounts,
+  AccountStatus,
+  AccountTenorUnit,
+  ChargeCalculationType,
+  ChargeTime,
+  DBTransaction,
+  LoanDetails,
+  LoanRepaymentFrequency,
+  LoanStatus,
+  MoratoriumType,
+  RepaymentProcessingStrategy,
+  SavingsDetails,
+} from '@libs/database';
 import * as schema from '@libs/database/drizzle/schemas';
 import { Calculator, CoreException } from '@libs/common';
 
@@ -11,20 +27,43 @@ import { Calculator, CoreException } from '@libs/common';
 export class GAccountService {
   constructor(private readonly calc: Calculator) {}
 
+  // centralize CoreException construction with fixed layer/module metadata...
+  private throwError({
+    code,
+    message,
+    httpStatus = HttpStatus.BAD_REQUEST,
+    details,
+  }: {
+    code: string;
+    message: string;
+    httpStatus?: HttpStatus;
+    details?: Record<string, unknown>;
+  }): never {
+    throw new CoreException({
+      code,
+      message,
+      layer: 'LIB',
+      module: 'ACCOUNT',
+      httpStatus,
+      details,
+    });
+  }
+
   /**
-   * Validates account existence, active status, restriction flags (PND/PNC),
-   * and available balance prior to executing posting operations.
-   *
-   * @param options.account - The customer or internal account entity to validate
-   * @param options.amountMinor - The posting transaction amount in minor units
-   * @param options.entryType - The accounting direction ('debit' or 'credit')
-   * @param options.overdraftLimitMinor - Approved overdraft limit in minor units (defaults to 0n)
-   *
-   * @throws {CoreException} ACC001 - Account is null or undefined
-   * @throws {CoreException} ACC002 - Account status is not Active
-   * @throws {CoreException} ACC003 - Credit transaction requested on Post No Credit (PNC) account
-   * @throws {CoreException} ACC004 - Debit transaction requested on Post No Debit (PND) account
-   * @throws {CoreException} ACC005 - Insufficient available balance (bookBalance - lienAmount + overdraftLimit)
+  - Validates account existence, active status, restriction flags (PND/PNC),
+  - and available balance prior to executing posting operations.
+    *
+  - @param options.account - The customer or internal account entity to validate
+  - @param options.amountMinor - The posting transaction amount in minor units
+  - @param options.entryType - The accounting direction ('debit' or 'credit')
+  - @param options.overdraftLimitMinor - Approved overdraft limit in minor units (defaults to 0n)
+    *
+  - @throws {CoreException} ACC001 - Account is null or undefined
+  - @throws {CoreException} ACC002 - Account status is not Active
+  - @throws {CoreException} ACC003 - Direct transfers to loan accounts are not permitted
+  - @throws {CoreException} ACC004 - Credit transaction requested on Post No Credit (PNC) account
+  - @throws {CoreException} ACC005 - Debit transaction requested on Post No Debit (PND) account
+  - @throws {CoreException} ACC006 - Insufficient available balance (bookBalance - lienAmount + overdraftLimit)
    */
   assertPostingAllowed({
     account,
@@ -46,28 +85,8 @@ export class GAccountService {
     entryType: 'debit' | 'credit';
     overdraftLimitMinor?: bigint;
   }) {
-    const buildError = ({
-      code,
-      message,
-      details,
-      httpStatus,
-    }: {
-      code: string;
-      message: string;
-      httpStatus: HttpStatus;
-      details?: Record<string, unknown>;
-    }) => {
-      new CoreException({
-        code: code,
-        message,
-        layer: 'LIB',
-        httpStatus: httpStatus || HttpStatus.INTERNAL_SERVER_ERROR,
-        module: 'ACCOUNT',
-        details,
-      });
-    };
     if (!account) {
-      throw buildError({
+      this.throwError({
         code: 'ACC001',
         message: 'invalid account',
         httpStatus: HttpStatus.NOT_FOUND,
@@ -75,7 +94,7 @@ export class GAccountService {
     }
 
     if (account.status !== AccountStatus.Active) {
-      throw buildError({
+      this.throwError({
         code: 'ACC002',
         message: `account is not active. current status: ${account.status}`,
         httpStatus: HttpStatus.BAD_REQUEST,
@@ -83,8 +102,8 @@ export class GAccountService {
       });
     }
 
-    if (account.type === AccountType.Loan) {
-      throw buildError({
+    if (account.type === AccountProductType.Loan) {
+      this.throwError({
         code: 'ACC003',
         message:
           'direct transfers to loan accounts are not permitted; use the loan repayment channel',
@@ -93,7 +112,7 @@ export class GAccountService {
     }
 
     if (entryType === 'credit' && account.postNoCredit) {
-      throw buildError({
+      this.throwError({
         code: 'ACC004',
         message: `account is restricted for credit transactions (PNC). reason: ${account.restrictionReason || 'none specified'}`,
         httpStatus: HttpStatus.BAD_REQUEST,
@@ -102,7 +121,7 @@ export class GAccountService {
     }
 
     if (entryType === 'debit' && account.postNoDebit) {
-      throw buildError({
+      this.throwError({
         code: 'ACC005',
         message: `account is restricted for debit transactions (PND). reason: ${account.restrictionReason || 'none specified'}`,
         httpStatus: HttpStatus.BAD_REQUEST,
@@ -117,7 +136,7 @@ export class GAccountService {
       );
 
       if (this.calc.isLessThan(BigInt(availableBalance), amountMinor)) {
-        throw buildError({
+        this.throwError({
           code: 'ACC006',
           message:
             'insufficient available funds taking into consideration active liens and overdraft limits',
@@ -128,16 +147,22 @@ export class GAccountService {
     }
   }
 
+  /**
+  - Generates a unique 10-digit account number for a tenant and office, retrying on collisions.
+   *
+- @throws {CoreException} GAN001 - Unable to generate a unique account number within allowed attempts
+   */
   async generateAccountNumber(
     tenantId: number,
     officeId: number,
     tx: NodePgDatabase<typeof schema>,
+    maxAttempts: number = 3,
   ): Promise<string> {
     let attempts = 0;
     let accountNumber = '';
     let isUnique = false;
 
-    while (attempts < 3 && !isUnique) {
+    while (attempts < maxAttempts && !isUnique) {
       // get count (current count + attempts to offset if a collision is found)...
       const result = await tx
         .select({ count: count() })
@@ -167,16 +192,615 @@ export class GAccountService {
     }
 
     if (!isUnique) {
-      throw new CoreException({
+      this.throwError({
         message:
           'unable to generate unique account number, please try again later',
         code: 'GAN001',
         httpStatus: HttpStatus.CONFLICT,
-        layer: 'LIB',
-        module: 'ACCOUNT',
       });
     }
 
     return accountNumber;
+  }
+
+  /**
+  - Resolves savings or loan details for an account, applying superseding
+  - configuration between account/detail records, allowed product overrides,
+  - and the underlying product template.
+  - Accepts optional pre-fetched account, product, details, and transaction to avoid extra DB calls.
+   *
+- @throws {CoreException} RADC001 - Account not found for the given accountId and tenantId
+   */
+  async resolveAccountDetailsWithConfig(params: {
+    accountId: string;
+    tenantId: number;
+    account?: Pick<
+      typeof Accounts.$inferSelect,
+      | 'id'
+      | 'productId'
+      | 'lienAmount'
+      | 'bookBalance'
+      | 'status'
+      | 'type'
+      | 'tenantId'
+    > &
+      Partial<typeof Accounts.$inferSelect>;
+    product?: typeof AccountProducts.$inferSelect | null;
+    accountDetails?:
+      | typeof LoanDetails.$inferSelect
+      | typeof SavingsDetails.$inferSelect
+      | null;
+    tx: DBTransaction | NodePgDatabase<typeof schema>;
+  }) {
+    const { accountId, tenantId, tx } = params;
+    const dbClient = tx as unknown as NodePgDatabase<typeof schema>;
+
+    const protectedFields = new Set([
+      'id',
+      'tenantId',
+      'accountId',
+      'createdAt',
+      'updatedAt',
+      'deletedAt',
+      'status',
+    ]);
+
+    const resolveOverride = (
+      overrides: unknown,
+      allowedFields: readonly string[] | null | undefined,
+      field: string,
+    ): { found: boolean; value: unknown } => {
+      if (protectedFields.has(field) || !Array.isArray(overrides)) {
+        return { found: false, value: undefined };
+      }
+
+      const isAllowed =
+        Array.isArray(allowedFields) &&
+        (allowedFields.includes('*') || allowedFields.includes(field));
+
+      if (!isAllowed) {
+        return { found: false, value: undefined };
+      }
+
+      const entry = overrides.find(
+        (item): item is { field: string; value: unknown } =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof (item as { field?: unknown }).field === 'string' &&
+          (item as { field: string }).field === field,
+      );
+
+      return entry
+        ? { found: true, value: entry.value }
+        : { found: false, value: undefined };
+    };
+
+    // fetch account if not provided...
+    const resolvedAccount =
+      params.account ??
+      (await dbClient.query.Accounts.findFirst({
+        where: and(
+          eq(Accounts.id, accountId),
+          eq(Accounts.tenantId, tenantId),
+          isNull(Accounts.deletedAt),
+        ),
+      }));
+
+    if (!resolvedAccount) {
+      this.throwError({
+        code: 'RADC001',
+        message: 'invalid account',
+        httpStatus: HttpStatus.NOT_FOUND,
+      });
+    }
+
+    // fetch product if not explicitly passed and productId exists...
+    const product =
+      params.product !== undefined
+        ? params.product
+        : resolvedAccount.productId
+          ? await dbClient.query.AccountProducts.findFirst({
+              where: and(
+                eq(schema.AccountProducts.id, resolvedAccount.productId),
+                eq(schema.AccountProducts.tenantId, tenantId),
+              ),
+            })
+          : null;
+
+    const allowedFields = product?.overridableFields;
+
+    let loanDetails: typeof schema.LoanDetails.$inferSelect | null = null;
+    let savingsDetails: typeof SavingsDetails.$inferSelect | null = null;
+
+    // conditionally fetch and resolve loan details if account is of type 'Loan'...
+    if (resolvedAccount.type === AccountProductType.Loan) {
+      const rawLoan =
+        (params.accountDetails as
+          | (Partial<typeof schema.LoanDetails.$inferSelect> &
+              Pick<typeof schema.LoanDetails.$inferSelect, 'accountId'>)
+          | null
+          | undefined) ??
+        (await dbClient.query.LoanDetails.findFirst({
+          where: and(
+            eq(LoanDetails.accountId, resolvedAccount.id),
+            eq(LoanDetails.tenantId, tenantId),
+          ),
+        }));
+
+      if (rawLoan) {
+        const {
+          moratoriumPeriod,
+          moratoriumType,
+          repaymentFrequency,
+          repaymentStartDate,
+          status,
+          tenor,
+          closedAt,
+          disbursedAt,
+          repaymentProcessingStrategy,
+        } = rawLoan;
+
+        // resolve tenor and tenorUnit (clamping against product minTenor/maxTenor when defined)...
+        const tenorUnitOverride = resolveOverride(
+          rawLoan.overrides,
+          allowedFields,
+          'tenorUnit',
+        );
+        const tenorUnit = tenorUnitOverride.found
+          ? String(tenorUnitOverride.value)
+          : (product?.tenorUnit ?? AccountTenorUnit.Months);
+
+        const tenorOverride = resolveOverride(
+          rawLoan.overrides,
+          allowedFields,
+          'tenor',
+        );
+        let resolvedTenor = tenorOverride.found
+          ? Number(tenorOverride.value)
+          : (tenor ?? product?.maxTenor ?? product?.minTenor ?? 0);
+
+        if (
+          product?.minTenor !== null &&
+          product?.minTenor !== undefined &&
+          resolvedTenor < product.minTenor
+        ) {
+          resolvedTenor = product.minTenor;
+        }
+        if (
+          product?.maxTenor !== null &&
+          product?.maxTenor !== undefined &&
+          resolvedTenor > product.maxTenor
+        ) {
+          resolvedTenor = product.maxTenor;
+        }
+
+        // resolve interestRate (allowed override > detail > product defaultRate)...
+        const rateOverride = resolveOverride(
+          rawLoan.overrides,
+          allowedFields,
+          'interestRate',
+        );
+
+        const effectiveRate = rateOverride.found
+          ? (rateOverride.value as string | number)
+          : (rawLoan.interestRate ?? product?.defaultRate ?? '0.00');
+
+        // resolve remaining loan configurations with override > detail > product fallback...
+        const morPeriodOverride = resolveOverride(
+          rawLoan.overrides,
+          allowedFields,
+          'moratoriumPeriod',
+        );
+        const effectiveMoratoriumPeriod = morPeriodOverride.found
+          ? Number(morPeriodOverride.value)
+          : (moratoriumPeriod ?? product?.moratoriumPeriod ?? 0);
+
+        const morTypeOverride = resolveOverride(
+          rawLoan.overrides,
+          allowedFields,
+          'moratoriumType',
+        );
+        const effectiveMoratoriumType = morTypeOverride.found
+          ? (morTypeOverride.value as MoratoriumType)
+          : (moratoriumType ?? product?.moratoriumType ?? MoratoriumType.None);
+
+        const repFreqOverride = resolveOverride(
+          rawLoan.overrides,
+          allowedFields,
+          'repaymentFrequency',
+        );
+        const effectiveRepaymentFrequency = repFreqOverride.found
+          ? (repFreqOverride.value as LoanRepaymentFrequency)
+          : (repaymentFrequency ??
+            product?.repaymentFrequency ??
+            LoanRepaymentFrequency.Monthly);
+
+        const repStrategyOverride = resolveOverride(
+          rawLoan.overrides,
+          allowedFields,
+          'repaymentProcessingStrategy',
+        );
+        const effectiveRepaymentStrategy = repStrategyOverride.found
+          ? (repStrategyOverride.value as RepaymentProcessingStrategy)
+          : (repaymentProcessingStrategy ??
+            product?.repaymentProcessingStrategy ??
+            RepaymentProcessingStrategy.PCI);
+
+        const chargeValOverride = resolveOverride(
+          rawLoan.overrides,
+          allowedFields,
+          'chargeValue',
+        );
+        const effectiveChargeValue = chargeValOverride.found
+          ? String(chargeValOverride.value ?? '0')
+          : (rawLoan.chargeValue ?? product?.chargeValue ?? '0');
+
+        const chargeCalcOverride = resolveOverride(
+          rawLoan.overrides,
+          allowedFields,
+          'chargeCalculationType',
+        );
+        const effectiveChargeCalculationType = chargeCalcOverride.found
+          ? (chargeCalcOverride.value as ChargeCalculationType)
+          : (rawLoan.chargeCalculationType ??
+            product?.chargeCalculationType ??
+            ChargeCalculationType.Fixed);
+
+        const chargeTimeOverride = resolveOverride(
+          rawLoan.overrides,
+          allowedFields,
+          'chargeTime',
+        );
+        const effectiveChargeTime = chargeTimeOverride.found
+          ? (chargeTimeOverride.value as ChargeTime)
+          : (rawLoan.chargeTime ?? product?.chargeTime ?? ChargeTime.Upfront);
+
+        loanDetails = {
+          ...(rawLoan as typeof schema.LoanDetails.$inferSelect),
+          accountId: rawLoan.accountId ?? resolvedAccount.id,
+          tenantId: rawLoan.tenantId ?? tenantId,
+          moratoriumPeriod: effectiveMoratoriumPeriod,
+          moratoriumType: effectiveMoratoriumType,
+          repaymentFrequency: effectiveRepaymentFrequency,
+          repaymentStartDate: repaymentStartDate!,
+          repaymentProcessingStrategy: effectiveRepaymentStrategy,
+          status: status ?? LoanStatus.Active,
+          tenor: resolvedTenor,
+          principalAmount: BigInt(rawLoan.principalAmount ?? 0n),
+          outstandingBalance: BigInt(rawLoan.outstandingBalance ?? 0n),
+          chargeValue: String(effectiveChargeValue),
+          chargeCalculationType: effectiveChargeCalculationType,
+          chargeTime: effectiveChargeTime,
+          interestRate: String(effectiveRate),
+          closedAt: closedAt ?? null,
+          disbursedAt: disbursedAt ?? null,
+          ...(tenorUnit !== undefined && {}),
+        };
+      }
+    }
+
+    // conditionally fetch and resolve savings details if account is of type 'Savings'...
+    if (resolvedAccount.type === AccountProductType.Savings) {
+      const rawSavings =
+        (params.accountDetails as
+          | (Partial<typeof SavingsDetails.$inferSelect> &
+              Pick<typeof SavingsDetails.$inferSelect, 'accountId'>)
+          | null
+          | undefined) ??
+        (await dbClient.query.SavingsDetails.findFirst({
+          where: and(
+            eq(SavingsDetails.accountId, resolvedAccount.id),
+            eq(SavingsDetails.tenantId, tenantId),
+          ),
+        }));
+
+      if (rawSavings) {
+        const feeGlOverride = resolveOverride(
+          rawSavings.overrides,
+          allowedFields,
+          'feeIncomeGlAccountId',
+        );
+        const effectiveFeeGlId = feeGlOverride.found
+          ? ((feeGlOverride.value as string | null) ?? null)
+          : (rawSavings.feeIncomeGlAccountId ??
+            product?.feeIncomeGlAccountId ??
+            null);
+
+        const targetAmtOverride = resolveOverride(
+          rawSavings.overrides,
+          allowedFields,
+          'targetAmount',
+        );
+        const effectiveTargetAmount = targetAmtOverride.found
+          ? targetAmtOverride.value
+          : (rawSavings.targetAmount ?? null);
+
+        savingsDetails = {
+          ...(rawSavings as typeof SavingsDetails.$inferSelect),
+          accountId: rawSavings.accountId ?? resolvedAccount.id,
+          tenantId: rawSavings.tenantId ?? tenantId,
+          feeIncomeGlAccountId: effectiveFeeGlId,
+          targetAmount:
+            effectiveTargetAmount !== null &&
+            effectiveTargetAmount !== undefined
+              ? BigInt(effectiveTargetAmount as bigint | number | string)
+              : null,
+          // interestRate: rawSavings.interestRate // TODO: Add this maybe?
+          //   ? Number(rawSavings.interestRate)
+          //   : 0,
+        };
+      }
+    }
+
+    return {
+      account: resolvedAccount,
+      product,
+      loanDetails,
+      savingsDetails,
+    };
+  }
+
+  /**
+- Resolves available balance using book/lien balances, overrides, and product overdraft config.
+   */
+  async resolveAvailableBalance(params: {
+    account: Partial<typeof Accounts.$inferSelect> &
+      Pick<typeof Accounts.$inferSelect, 'bookBalance' | 'lienAmount'> & {
+        id?: string;
+        type?: AccountProductType | string;
+        productId?: string | null;
+        tenantId?: number;
+      };
+    product?: Partial<typeof schema.AccountProducts.$inferSelect> | null;
+    accountDetails?:
+      | (Partial<typeof SavingsDetails.$inferSelect> & {
+          overrides?: AccountOverrideEntry[] | null;
+        })
+      | (Partial<typeof schema.LoanDetails.$inferSelect> & {
+          overrides?: AccountOverrideEntry[] | null;
+        })
+      | null;
+    tx: DBTransaction | NodePgDatabase<typeof schema>;
+  }): Promise<bigint> {
+    const { account, tx } = params;
+    const dbClient = tx as unknown as NodePgDatabase<typeof schema>;
+
+    let overdraftLimit = 0n;
+
+    // overdraft applies to savings accounts when enabled by product/override config...
+    if (account.type === AccountProductType.Savings) {
+      let resolvedProduct = params.product;
+      if (
+        resolvedProduct === undefined &&
+        account.productId &&
+        account.tenantId
+      ) {
+        resolvedProduct = await dbClient.query.AccountProducts.findFirst({
+          where: and(
+            eq(schema.AccountProducts.id, account.productId),
+            eq(schema.AccountProducts.tenantId, account.tenantId),
+          ),
+        });
+      }
+
+      let resolvedDetails = params.accountDetails;
+      if (resolvedDetails === undefined && account.id && account.tenantId) {
+        resolvedDetails = await dbClient.query.SavingsDetails.findFirst({
+          where: and(
+            eq(SavingsDetails.accountId, account.id),
+            eq(SavingsDetails.tenantId, account.tenantId),
+          ),
+        });
+      }
+
+      const overrideMap = new Map<string, unknown>(
+        Array.isArray(resolvedDetails?.overrides)
+          ? resolvedDetails.overrides.map((entry: any) => [
+              entry.field,
+              entry.value,
+            ])
+          : [],
+      );
+
+      const allowOverdraft =
+        (overrideMap.get('allowOverdraft') as boolean | undefined) ??
+        resolvedProduct?.allowOverdraft ??
+        false;
+
+      if (allowOverdraft) {
+        const rawOverdraftLimit =
+          (overrideMap.get('overdraftLimit') as
+            bigint | number | string | undefined) ??
+          resolvedProduct?.overdraftLimit ??
+          0n;
+
+        overdraftLimit = BigInt(rawOverdraftLimit);
+      }
+    }
+
+    // calculate available balance: (bookBalance - lienAmount) + overdraftLimit....
+    return BigInt(
+      this.calc.add(
+        this.calc.subtract(account.bookBalance, account.lienAmount),
+        overdraftLimit,
+      ),
+    );
+  }
+
+  /**
+- Validates loan product limits (amount/tenor), processing charge caps,
+- calculation types, GL account requirements, and net disbursement thresholds.
+   *
+- @throws {CoreException} VLPC001 - Principal amount below product minimum limit
+- @throws {CoreException} VLPC002 - Principal amount exceeds product maximum limit
+- @throws {CoreException} VLPC003 - Tenor below product minimum limit
+- @throws {CoreException} VLPC004 - Tenor exceeds product maximum limit
+- @throws {CoreException} VLC000 - Missing fee GL when charge is configured
+- @throws {CoreException} VLC001 - Charge percentage outside 0% to 100%
+- @throws {CoreException} VLC002 - Processing fee >= principal amount
+- @throws {CoreException} VLC003 - Processing fee > 10% of principal amount
+- @throws {CoreException} VLC004 - Upfront fee leaves net disbursement <= 0
+   */
+  validateLoanAccountParameters({
+    principalAmountMajor,
+    tenor,
+    chargeValue,
+    chargeCalculationType,
+    chargeTime,
+    feeGlCodeOrId,
+    productMinAmount,
+    productMaxAmount,
+    productMinTenor,
+    productMaxTenor,
+  }: {
+    principalAmountMajor: string;
+    tenor: number;
+    chargeValue?: string;
+    chargeCalculationType?: ChargeCalculationType;
+    chargeTime?: ChargeTime;
+    feeGlCodeOrId?: string | null;
+    productMinAmount?: bigint | null;
+    productMaxAmount?: bigint | null;
+    productMinTenor?: number | null;
+    productMaxTenor?: number | null;
+  }) {
+    const principalMinor = this.calc.toMinor(principalAmountMajor);
+
+    // 1. validate principal amount against product min/max constraints...
+    if (
+      productMinAmount !== null &&
+      productMinAmount !== undefined &&
+      principalMinor < BigInt(productMinAmount)
+    ) {
+      this.throwError({
+        message: `principal amount is below the product minimum limit of ${this.calc.toMajor(productMinAmount)}`,
+        code: 'VLPC001',
+        httpStatus: HttpStatus.BAD_REQUEST,
+      });
+    }
+
+    if (
+      productMaxAmount !== null &&
+      productMaxAmount !== undefined &&
+      principalMinor > BigInt(productMaxAmount)
+    ) {
+      this.throwError({
+        message: `principal amount exceeds the product maximum limit of ${this.calc.toMajor(productMaxAmount)}`,
+        code: 'VLPC002',
+        httpStatus: HttpStatus.BAD_REQUEST,
+      });
+    }
+
+    // 2. validate tenor against product min/max constraints...
+    if (
+      productMinTenor !== null &&
+      productMinTenor !== undefined &&
+      tenor < productMinTenor
+    ) {
+      this.throwError({
+        message: `loan tenor is below the product minimum limit of ${productMinTenor} periods`,
+        code: 'VLPC003',
+        httpStatus: HttpStatus.BAD_REQUEST,
+      });
+    }
+
+    if (
+      productMaxTenor !== null &&
+      productMaxTenor !== undefined &&
+      tenor > productMaxTenor
+    ) {
+      this.throwError({
+        message: `loan tenor exceeds the product maximum limit of ${productMaxTenor} periods`,
+        code: 'VLPC004',
+        httpStatus: HttpStatus.BAD_REQUEST,
+      });
+    }
+
+    // 3. skip charge validation if no charge value is provided or charge is 0...
+    if (!chargeValue || !this.calc.isGreaterThan(chargeValue, '0')) {
+      return;
+    }
+
+    const chargeType = chargeCalculationType ?? ChargeCalculationType.Fixed;
+    const time = chargeTime ?? ChargeTime.Upfront;
+
+    // require feeGlCode or existing feeIncomeGlAccountId whenever a non-zero charge is configured...
+    if (!feeGlCodeOrId) {
+      this.throwError({
+        message: 'feeGlCode is required when a processing charge is specified',
+        code: 'VLC000',
+        httpStatus: HttpStatus.BAD_REQUEST,
+      });
+    }
+
+    // compute the evaluated fee amount in major currency units based on calculation type...
+    let evaluatedFeeAmount: string;
+
+    if (chargeType === ChargeCalculationType.Percentage) {
+      // validate percentage rate bounds (0% to 100%)
+      if (!this.calc.isWithinRange(chargeValue, '0', '100')) {
+        this.throwError({
+          message: 'charge percentage rate must be between 0% and 100%',
+          code: 'VLC001',
+          httpStatus: HttpStatus.BAD_REQUEST,
+        });
+      }
+
+      // evaluatedFee = principalAmount * (chargeValue / 100)...
+      const feeDecimalRate = this.calc.divide(chargeValue, '100');
+      evaluatedFeeAmount = this.calc.multiply(
+        principalAmountMajor,
+        feeDecimalRate,
+      );
+    } else {
+      // Fixed amount in major currency
+      evaluatedFeeAmount = chargeValue;
+    }
+
+    // ensure total fee is strictly less than principal...
+    if (
+      this.calc.isGreaterThanOrEqual(evaluatedFeeAmount, principalAmountMajor)
+    ) {
+      this.throwError({
+        message:
+          'processing fee cannot be equal to or exceed the loan principal amount',
+        code: 'VLC002',
+        httpStatus: HttpStatus.BAD_REQUEST,
+      });
+    }
+
+    // cap fee at a maximum percentage limit (e.g., 10% of principal)...
+    const MAX_FEE_PERCENTAGE = '0.1'; // 10%
+    const maxAllowedFee = this.calc.multiply(
+      principalAmountMajor,
+      MAX_FEE_PERCENTAGE,
+    );
+
+    if (this.calc.isGreaterThan(evaluatedFeeAmount, maxAllowedFee)) {
+      this.throwError({
+        message:
+          'processing fee cannot exceed 10% of the loan principal amount',
+        code: 'VLC003',
+        httpStatus: HttpStatus.BAD_REQUEST,
+      });
+    }
+
+    // chargeTime specific guards...
+    if (time === ChargeTime.Upfront) {
+      // verify net disbursement amount (principal - upfront fee) remains positive
+      const netDisbursement = this.calc.subtract(
+        principalAmountMajor,
+        evaluatedFeeAmount,
+      );
+
+      if (this.calc.isLessThanOrEqual(netDisbursement, '0')) {
+        this.throwError({
+          message:
+            'upfront fee reduces net disbursement proceeds to zero or below',
+          code: 'VLC004',
+          httpStatus: HttpStatus.BAD_REQUEST,
+        });
+      }
+    }
   }
 }

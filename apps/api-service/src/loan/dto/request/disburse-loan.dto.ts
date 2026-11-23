@@ -1,9 +1,9 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
-import { IsOptional, IsString, IsUUID, Length } from 'class-validator';
+import { IsOptional, IsString, IsUUID } from 'class-validator';
 
 import { DEFAULT_MALE_ACCOUNT_ID } from '@libs/database';
-import { IsValidDate, IsValidReference } from '@libs/common';
+import { IsValidDate } from '@libs/common';
 
 export class DisburseLoanDto {
   @ApiPropertyOptional({
@@ -23,15 +23,6 @@ export class DisburseLoanDto {
   @IsOptional()
   @IsString()
   repaymentAccountId?: string;
-
-  @ApiPropertyOptional({
-    description: 'GL Code for upfront loan fee revenue override',
-    example: 'FE4001',
-  })
-  @IsValidReference()
-  @Length(1, 10)
-  @IsOptional()
-  feeGlCode?: string;
 
   @ApiPropertyOptional({
     description: 'Disbursement timestamp override (YYYY-MM-DD)',

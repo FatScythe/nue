@@ -1,16 +1,16 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 
 import { plainToInstance } from 'class-transformer';
-import { and, asc, eq, inArray, isNull, or } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import moment from 'moment';
 import { uuidv7 } from 'uuidv7';
 
 import {
+  AccountProductType,
   AccountRepository,
   Accounts,
   AccountStatus,
-  AccountType,
   ChargeCalculationType,
   ChargeTime,
   DATABASE_CONNECTION,
@@ -87,18 +87,30 @@ export class LoanService {
   }
 
   /**
-   * fetch a single loan account with its associated loan details and dynamic repayment schedule...
+- fetch a single loan account with its associated loan details and dynamic repayment schedule...
    */
   async getSingleLoan(
     accountId: string,
     user: CoreReqUser,
   ): Promise<SingleLoanRespDto> {
-    const result = await this.getLoanAccountDetails(accountId, user.tenantId!);
+    const tenantId = user.tenantId!;
 
-    const accountData = result?.account;
-    const loanDetails = result?.loanDetails;
+    // resolve account, product template, and merged loan details...
+    const {
+      account: accountData,
+      product,
+      loanDetails,
+    } = await this.gAccountService.resolveAccountDetailsWithConfig({
+      accountId,
+      tenantId,
+      tx: this.db,
+    });
 
-    if (!accountData || !loanDetails) {
+    if (
+      !accountData ||
+      accountData.type !== AccountProductType.Loan ||
+      !loanDetails
+    ) {
       throw new ApiException(
         ApiErrorCode.BadRequest,
         'invalid loan account',
@@ -110,13 +122,45 @@ export class LoanService {
     const { principalAmount, outstandingBalance, chargeValue, interestRate } =
       loanDetails;
 
+    const principalMajor = this.calc.toMajorStr(principalAmount, this.DP);
+    const chargeValueMajor = this.calc.toMajorStr(chargeValue, this.DP);
+
+    // validate loan amount, tenor, and charge parameters against product rules...
+    this.gAccountService.validateLoanAccountParameters({
+      principalAmountMajor: principalMajor,
+      tenor: loanDetails.tenor ?? 0,
+      chargeValue: chargeValueMajor,
+      chargeCalculationType: loanDetails.chargeCalculationType ?? undefined,
+      chargeTime: loanDetails.chargeTime ?? undefined,
+      feeGlCodeOrId:
+        loanDetails.feeIncomeGlAccountId ?? product?.feeIncomeGlAccountId,
+      productMinAmount: product?.minAmount,
+      productMaxAmount: product?.maxAmount,
+      productMinTenor: product?.minTenor,
+      productMaxTenor: product?.maxTenor,
+    });
+
     const formattedLoanDetails = {
       ...loanDetails,
       interestRate: +this.calc.toMajorStr(interestRate, this.DP),
-      principalAmount: this.calc.toMajorStr(principalAmount, this.DP),
+      principalAmount: principalMajor,
       outstandingBalance: this.calc.toMajorStr(outstandingBalance, this.DP),
-      chargeValue: this.calc.toMajorStr(chargeValue, this.DP),
+      chargeValue: chargeValueMajor,
     };
+
+    const availableBalance = await this.gAccountService.resolveAvailableBalance(
+      {
+        account: {
+          ...accountData,
+          bookBalance: accountData?.bookBalance!,
+          lienAmount: accountData?.lienAmount!,
+          tenantId: accountData.tenantId ?? tenantId,
+        },
+        product,
+        accountDetails: loanDetails,
+        tx: this.db,
+      },
+    );
 
     // check if loan is active or disbursed (persisted DB schedule exists)...
     if (
@@ -128,7 +172,7 @@ export class LoanService {
         .where(
           and(
             eq(LoanSchedules.accountId, accountId),
-            eq(LoanSchedules.tenantId, user.tenantId!),
+            eq(LoanSchedules.tenantId, tenantId),
             isNull(LoanSchedules.deletedAt),
           ),
         )
@@ -190,13 +234,6 @@ export class LoanService {
         2,
       );
 
-      // calculate available balance: (bookBalance - lienAmount) + overdraftLimit....
-      const overdraftLimit = BigInt('0');
-      const availableBalance = this.calc.add(
-        this.calc.subtract(accountData.bookBalance, accountData.lienAmount),
-        overdraftLimit,
-      );
-
       return plainToInstance(SingleLoanRespDto, {
         accountId: accountData.id,
         accountNumber: accountData.accountNumber,
@@ -223,13 +260,13 @@ export class LoanService {
     } = this.calculateLoanRepayment({
       principalAmount: this.calc.round(principalAmount),
       interestRate: Number(loanDetails.interestRate),
-      tenor: loanDetails.tenor,
-      repaymentFrequency: loanDetails.repaymentFrequency,
+      tenor: loanDetails.tenor!,
+      repaymentFrequency: loanDetails.repaymentFrequency!,
       repaymentStartDate: loanDetails.repaymentStartDate
         ? moment(loanDetails.repaymentStartDate).format(DATE_FORMAT)
         : undefined,
-      moratoriumType: loanDetails.moratoriumType,
-      moratoriumPeriod: loanDetails.moratoriumPeriod,
+      moratoriumType: loanDetails.moratoriumType!,
+      moratoriumPeriod: loanDetails.moratoriumPeriod!,
     });
 
     const formattedSchedule = schedules.map((schedule) => {
@@ -255,13 +292,6 @@ export class LoanService {
         chargePaid: this.calc.toMajorStr(chargePaid, this.DP),
       };
     });
-
-    // calculate available balance: (bookBalance - lienAmount) + overdraftLimit....
-    const overdraftLimit = BigInt('0');
-    const availableBalance = this.calc.add(
-      this.calc.subtract(accountData.bookBalance, accountData.lienAmount),
-      overdraftLimit,
-    );
 
     return plainToInstance(SingleLoanRespDto, {
       accountId: accountData.id,
@@ -724,15 +754,28 @@ export class LoanService {
   }) {
     const { tenantId } = user;
 
-    const loanAcct = await this.getLoanAccountDetails(accountId, tenantId!);
+    // resolve account, product template, and loan details via GAccountService...
+    const {
+      account: resolvedAccount,
+      product,
+      loanDetails,
+    } = await this.gAccountService.resolveAccountDetailsWithConfig({
+      accountId,
+      tenantId: tenantId!,
+      tx: this.db,
+    });
 
-    if (!loanAcct) {
+    if (
+      !resolvedAccount ||
+      resolvedAccount.type !== AccountProductType.Loan ||
+      !loanDetails
+    ) {
       throw new ApiException(ApiErrorCode.InvalidAccount, 'invalid account', {
         error_code: 'ULD001',
       });
     }
 
-    const loanStatus = loanAcct.loanDetails.status;
+    const loanStatus = loanDetails.status;
 
     if (loanStatus !== LoanStatus.Pending) {
       throw new ApiException(
@@ -742,28 +785,38 @@ export class LoanService {
       );
     }
 
-    // derive effective loan parameter values (merging incoming DTO overrides with persisted state)...
+    // derive effective loan parameter values (merging incoming DTO overrides with persisted/product state)...
     const effectivePrincipal =
       dto.principalAmount ||
-      this.calc.toMajorStr(loanAcct.loanDetails.principalAmount, undefined);
+      this.calc.toMajorStr(loanDetails.principalAmount, undefined);
+    const effectiveTenor = dto.tenor ?? loanDetails.tenor ?? 0;
     const effectiveCharge =
       dto.chargeValue !== undefined
         ? dto.chargeValue
-        : this.calc.toMajorStr(loanAcct.loanDetails.chargeValue, undefined);
+        : this.calc.toMajorStr(loanDetails.chargeValue, undefined);
     const effectiveChargeType =
-      dto.chargeCalculationType || loanAcct.loanDetails.chargeCalculationType;
+      dto.chargeCalculationType ||
+      loanDetails.chargeCalculationType ||
+      undefined;
     const effectiveChargeTime =
-      dto.chargeTime || loanAcct.loanDetails.chargeTime;
+      dto.chargeTime || loanDetails.chargeTime || undefined;
     const effectiveFeeGl =
-      dto.feeGlCode || loanAcct.loanDetails.feeIncomeGlAccountId;
+      dto.feeGlCode ||
+      loanDetails.feeIncomeGlAccountId ||
+      product?.feeIncomeGlAccountId;
 
-    // validate charge caps and configuration using effective values...
-    this.accountService.validateLoanChargeDetails({
-      principalAmount: effectivePrincipal,
+    // validate loan amount, tenor, and charge caps/configuration against product limits...
+    this.gAccountService.validateLoanAccountParameters({
+      principalAmountMajor: effectivePrincipal,
+      tenor: effectiveTenor,
       chargeValue: effectiveCharge,
       chargeCalculationType: effectiveChargeType,
       chargeTime: effectiveChargeTime,
       feeGlCodeOrId: effectiveFeeGl,
+      productMinAmount: product?.minAmount,
+      productMaxAmount: product?.maxAmount,
+      productMinTenor: product?.minTenor,
+      productMaxTenor: product?.maxTenor,
     });
 
     // validate linked savings/deposit accounts if updated...
@@ -771,9 +824,8 @@ export class LoanService {
       const linkedAccountIds = Array.from(
         new Set(
           [
-            dto.repaymentAccountId || loanAcct.loanDetails.repaymentAccountId,
-            dto.disbursementAccountId ||
-              loanAcct.loanDetails.disbursementAccountId,
+            dto.repaymentAccountId || loanDetails.repaymentAccountId,
+            dto.disbursementAccountId || loanDetails.disbursementAccountId,
           ].filter(Boolean) as string[],
         ),
       );
@@ -783,7 +835,7 @@ export class LoanService {
           where: and(
             inArray(schema.Accounts.id, linkedAccountIds),
             eq(schema.Accounts.tenantId, tenantId!),
-            eq(schema.Accounts.customerId, String(loanAcct.account.customerId)),
+            eq(schema.Accounts.customerId, String(resolvedAccount.customerId)),
           ),
         });
 
@@ -798,16 +850,13 @@ export class LoanService {
     }
 
     // validate GL codes if updated...
-    let loanGlId = loanAcct.account.controlGlAccountId;
-    let incomeGlId = loanAcct.loanDetails.incomeGlAccountId;
-    let feeGlId = loanAcct.loanDetails.feeIncomeGlAccountId;
+    let incomeGlId =
+      loanDetails.incomeGlAccountId ?? product?.incomeGlAccountId ?? null;
+    let feeGlId =
+      loanDetails.feeIncomeGlAccountId ?? product?.feeIncomeGlAccountId ?? null;
 
     const glCodesToFetch = Array.from(
-      new Set(
-        [dto.loanGlCode, dto.incomeGlCode, dto.feeGlCode].filter(
-          Boolean,
-        ) as string[],
-      ),
+      new Set([dto.incomeGlCode, dto.feeGlCode].filter(Boolean) as string[]),
     );
 
     if (glCodesToFetch.length > 0) {
@@ -821,20 +870,6 @@ export class LoanService {
             isNull(GeneralLedgers.deletedAt),
           ),
         );
-
-      if (dto.loanGlCode) {
-        const found = glAccounts.find((acc) => acc.code === dto.loanGlCode);
-        if (!found) {
-          throw new ApiException(
-            ApiErrorCode.BadRequest,
-            'invalid loan gl code',
-            {
-              error_code: 'ULD006',
-            },
-          );
-        }
-        loanGlId = found.id;
-      }
 
       if (dto.incomeGlCode) {
         const found = glAccounts.find((acc) => acc.code === dto.incomeGlCode);
@@ -866,15 +901,13 @@ export class LoanService {
     }
 
     await this.db.transaction(async (tx) => {
-      // update parent account name or control GL if provided...
-      if (dto.accountName || dto.loanGlCode) {
+      // update parent account name if provided...
+      if (dto.accountName) {
         await this.accountRepo.update(
           and(eq(Accounts.id, accountId))!,
-
           {
             tenantId: tenantId!,
-            ...(dto.accountName && { accountName: dto.accountName }),
-            ...(dto.loanGlCode && { controlGlAccountId: loanGlId }),
+            accountName: dto.accountName,
           },
           tx,
         );
@@ -926,7 +959,7 @@ export class LoanService {
           ...(dto.repaymentAccountId !== undefined && {
             repaymentAccountId: dto.repaymentAccountId || null,
           }),
-          incomeGlAccountId: incomeGlId,
+          ...(incomeGlId && { incomeGlAccountId: incomeGlId }),
           feeIncomeGlAccountId: feeGlId,
         })
         .where(eq(LoanDetails.accountId, accountId));
@@ -938,27 +971,32 @@ export class LoanService {
   }
 
   /**
-   * disburse an approved loan and generate loan schedule records in DB
-   */
+  - disburse an approved loan and generate loan schedule records in DB
+  */
   async disburseLoan(
     accountId: string,
     dto: DisburseLoanDto,
     user: CoreReqUser,
   ) {
     const { tenantId, id: userId } = user;
+    const { disbursementAccountId, repaymentAccountId, disbursementDate } = dto;
+
+    // resolve loan account, product template, and merged loan details...
     const {
-      disbursementAccountId,
-      repaymentAccountId,
-      feeGlCode,
-      disbursementDate,
-    } = dto;
+      account: accountData,
+      product,
+      loanDetails,
+    } = await this.gAccountService.resolveAccountDetailsWithConfig({
+      accountId,
+      tenantId: tenantId!,
+      tx: this.db,
+    });
 
-    const result = await this.getLoanAccountDetails(accountId, user.tenantId!);
-
-    const accountData = result?.account;
-    const loanDetails = result?.loanDetails;
-
-    if (!accountData || !loanDetails) {
+    if (
+      !accountData ||
+      accountData.type !== AccountProductType.Loan ||
+      !loanDetails
+    ) {
       throw new ApiException(
         ApiErrorCode.BadRequest,
         'invalid loan account',
@@ -1061,7 +1099,7 @@ export class LoanService {
       this.calc.isGreaterThan(feeMajor, '0');
     const feeMinor = isUpfrontFeeApplied ? this.calc.toMinor(feeMajor) : 0n;
 
-    // validate ownership and account type...
+    // validate ownership, account type, and posting restrictions...
     for (const targetAcc of targetAccounts) {
       if (targetAcc.customerId !== accountData.customerId) {
         throw new ApiException(
@@ -1071,7 +1109,7 @@ export class LoanService {
         );
       }
 
-      if (targetAcc.type === AccountType.Loan) {
+      if (targetAcc.type === AccountProductType.Loan) {
         throw new ApiException(
           ApiErrorCode.BadRequest,
           `account ${targetAcc.id} is a loan account and cannot be used for disbursement or repayment`,
@@ -1100,11 +1138,36 @@ export class LoanService {
           );
         }
 
+        // resolve available balance including savings overdraft config before checking debit posting...
+        const availableBalance =
+          await this.gAccountService.resolveAvailableBalance({
+            account: {
+              ...targetAcc,
+              tenantId: targetAcc.tenantId ?? tenantId!,
+            },
+            tx: this.db,
+          });
+
+        const overdraftLimitMinor =
+          this.calc.isGreaterThan(availableBalance, 0n) &&
+          targetAcc.type === AccountProductType.Savings
+            ? BigInt(
+                this.calc.subtract(
+                  availableBalance,
+                  this.calc.subtract(
+                    targetAcc.bookBalance,
+                    targetAcc.lienAmount,
+                  ),
+                ),
+              )
+            : 0n;
+
         // incase we are collecting an upfront fee from the repayment account immediately during disbursement...
         this.gAccountService.assertPostingAllowed({
           account: targetAcc,
           amountMinor: feeMinor,
           entryType: 'debit',
+          overdraftLimitMinor,
         });
 
         repaymentAccount = targetAcc;
@@ -1119,33 +1182,9 @@ export class LoanService {
       );
     }
 
-    // resolve fee gl account ID (from dto code/id override or loan details)...
-    let feeGlId = loanDetails.feeIncomeGlAccountId;
-
-    if (feeGlCode) {
-      const [foundFeeGl] = await this.db
-        .select()
-        .from(GeneralLedgers)
-        .where(
-          and(
-            eq(GeneralLedgers.tenantId, tenantId!),
-            or(
-              eq(GeneralLedgers.code, feeGlCode),
-              eq(GeneralLedgers.id, feeGlCode),
-            ),
-          ),
-        );
-
-      if (!foundFeeGl) {
-        throw new ApiException(
-          ApiErrorCode.BadRequest,
-          `invalid fee gl code ${feeGlCode}`,
-          { error_code: 'DBL012' },
-        );
-      }
-
-      feeGlId = foundFeeGl.id;
-    }
+    // resolve fee gl account ID (from loan/product details)...
+    let feeGlId =
+      loanDetails.feeIncomeGlAccountId ?? product?.feeIncomeGlAccountId ?? null;
 
     const transactionAt = new Date();
 
@@ -1157,14 +1196,14 @@ export class LoanService {
     const repaymentCalculation = this.calculateLoanRepayment({
       principalAmount: principalMajor,
       interestRate: Number(loanDetails.interestRate),
-      tenor: loanDetails.tenor,
-      repaymentFrequency: loanDetails.repaymentFrequency,
+      tenor: loanDetails.tenor!,
+      repaymentFrequency: loanDetails.repaymentFrequency!,
       repaymentStartDate: moment(disbursedAt).format(DATE_FORMAT),
-      moratoriumType: loanDetails.moratoriumType,
-      moratoriumPeriod: loanDetails.moratoriumPeriod,
-      chargeValue: loanDetails.chargeValue,
-      chargeTime: loanDetails.chargeTime,
-      chargeCalculationType: loanDetails.chargeCalculationType,
+      moratoriumType: loanDetails.moratoriumType!,
+      moratoriumPeriod: loanDetails.moratoriumPeriod!,
+      chargeValue: loanDetails.chargeValue!,
+      chargeTime: loanDetails.chargeTime!,
+      chargeCalculationType: loanDetails.chargeCalculationType!,
     });
 
     // construct schedule records with minor unit conversions...
@@ -1211,7 +1250,8 @@ export class LoanService {
         );
       }
 
-      const loanGlId = accountData.controlGlAccountId;
+      // resolve loan control GL from product template...
+      const loanGlId = product?.controlGlAccountId;
 
       if (!loanGlId) {
         throw new ApiException(
@@ -1253,8 +1293,8 @@ export class LoanService {
           transactionDate: moment(disbursedAt).format(DATE_FORMAT),
         },
         {
-          officeId: accountData.officeId,
-          tenantId: accountData.tenantId,
+          officeId: accountData.officeId!,
+          tenantId: accountData.tenantId!,
           userId,
         },
         { throwApiError: true, dbTrnx: tx },
@@ -1262,7 +1302,7 @@ export class LoanService {
 
       await tx.insert(Transactions).values({
         id: uuidv7(),
-        tenantId: accountData.tenantId,
+        tenantId: accountData.tenantId!,
         senderAccountId: accountLoanDetail.accountId,
         receiverAccountId: effectiveDisbursementAccountId,
         amount: this.calc.toMinor(netDisbursementMajor),

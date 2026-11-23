@@ -12,24 +12,22 @@ import {
   varchar,
 } from 'drizzle-orm/pg-core';
 
-import { AccountStatus, AccountType } from '@libs/database/drizzle/enums';
+import {
+  AccountProductType,
+  AccountStatus,
+} from '@libs/database/drizzle/enums';
 import { AccountLoopEntries } from '@libs/database/drizzle/types';
 
+import { AccountProducts } from './account_product';
 import { Businesses } from './business';
 import { Customers } from './customer';
-import { GeneralLedgers } from './general_ledger';
 import { Offices } from './office';
 import { Users } from './user';
-import { Currency, dbCurrencyEnum } from './utils';
+import { accountTypeEnum, Currency, dbCurrencyEnum } from './utils';
 
 export const accountStatusEnum = pgEnum(
   'account_status',
   Object.values(AccountStatus) as [string, ...string[]],
-);
-
-export const accountTypeEnum = pgEnum(
-  'account_type',
-  Object.values(AccountType) as [string, ...string[]],
 );
 
 export const Accounts = pgTable(
@@ -42,12 +40,10 @@ export const Accounts = pgTable(
     tenantId: integer('tenant_id')
       .notNull()
       .references(() => Businesses.id, { onDelete: 'restrict' }),
-    type: accountTypeEnum('type')
-      .$type<AccountType>()
+    type: accountTypeEnum('type').$type<AccountProductType>().notNull(),
+    productId: varchar('product_id', { length: 36 })
       .notNull()
-      .default(AccountType.Savings),
-    productId: varchar('product_id', { length: 36 }),
-    // .notNull().references(() => accountProducts.id) add once mvp is done...
+      .references(() => AccountProducts.id),
     status: accountStatusEnum('status')
       .$type<AccountStatus>()
       .notNull()
@@ -69,9 +65,6 @@ export const Accounts = pgTable(
       .$type<Currency>()
       .notNull()
       .default(Currency.Ngn),
-    controlGlAccountId: varchar('control_gl_account_id', { length: 36 })
-      .notNull()
-      .references(() => GeneralLedgers.id, { onDelete: 'restrict' }),
     bookBalance: bigint('book_balance', { mode: 'bigint' })
       .default(sql`0`)
       .notNull(), // balance including pending transactions...

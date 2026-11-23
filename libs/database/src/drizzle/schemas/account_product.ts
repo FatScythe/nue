@@ -1,6 +1,7 @@
 import {
   bigint,
   boolean,
+  decimal,
   index,
   integer,
   jsonb,
@@ -19,16 +20,25 @@ import {
   AccountTenorUnit,
   ChargeCalculationType,
   ChargeTime,
+  InterestRateType,
+  LoanRepaymentFrequency,
+  MoratoriumType,
+  RepaymentProcessingStrategy,
   ShariaContractType,
 } from '../enums';
 import { Businesses } from './business';
 import { GeneralLedgers } from './general_ledger';
-import { Currency, dbCurrencyEnum } from './utils';
-
-export const accountTypeEnum = pgEnum(
-  'account_type',
-  Object.values(AccountProductType) as [string, ...string[]],
-);
+import {
+  accountTypeEnum,
+  chargeCalculationTypeEnum,
+  chargeTimeEnum,
+  Currency,
+  dbCurrencyEnum,
+  interestRateTypeEnum,
+  moratoriumTypeEnum,
+  repaymentFrequencyEnum,
+  repaymentProcessingStrategyEnum,
+} from './utils';
 
 export const shariaContractTypeEnum = pgEnum(
   'sharia_contract_type',
@@ -45,16 +55,6 @@ export const tenorUnitEnum = pgEnum(
   Object.values(AccountTenorUnit) as [string, ...string[]],
 );
 
-export const chargeCalculationTypeEnum = pgEnum(
-  'charge_type',
-  Object.values(ChargeCalculationType) as [string, ...string[]],
-);
-
-export const chargeTimeEnum = pgEnum(
-  'charge_time',
-  Object.values(ChargeTime) as [string, ...string[]],
-);
-
 export const AccountProducts = pgTable(
   'account_products',
   {
@@ -64,9 +64,16 @@ export const AccountProducts = pgTable(
       .references(() => Businesses.id, { onDelete: 'restrict' }),
     name: text('name').notNull(),
     code: text('code').notNull(),
-    type: accountTypeEnum('type').notNull(),
+    description: text('description'),
+    type: accountTypeEnum('type').$type<AccountProductType>().notNull(),
     status: productStatusEnum('status')
+      .$type<AccountProductStatus>()
       .default(AccountProductStatus.Draft)
+      .notNull(),
+
+    overridableFields: text('overridable_fields')
+      .array()
+      .default(['*'])
       .notNull(),
 
     isShariaCompliant: boolean('is_sharia_compliant').default(false).notNull(),
@@ -88,11 +95,11 @@ export const AccountProducts = pgTable(
     // rates & ratios...
     defaultRate: numeric('default_rate', { precision: 5, scale: 2 })
       .default('0.00')
-      .notNull(), // Conventional interest rate OR Murabaha profit margin
+      .notNull(), // conventional interest rate || Murabaha profit margin...
     customerProfitShareRatio: numeric('customer_profit_share_ratio', {
       precision: 5,
       scale: 2,
-    }), // for mudarabah / musharakah deposit & financing
+    }), // for mudarabah / musharakah deposit & financing...
     bankProfitShareRatio: numeric('bank_profit_share_ratio', {
       precision: 5,
       scale: 2,
@@ -101,9 +108,11 @@ export const AccountProducts = pgTable(
     // tenor config...
     minTenor: integer('min_tenor'),
     maxTenor: integer('max_tenor'),
-    tenorUnit: tenorUnitEnum('tenor_unit').default('months'),
+    tenorUnit: tenorUnitEnum('tenor_unit')
+      .$type<AccountTenorUnit>()
+      .default(AccountTenorUnit.Months),
 
-    // overdraft
+    // overdraft...
     allowOverdraft: boolean('allow_overdraft').default(false).notNull(),
     overdraftLimit: bigint('overdraft_limit', { mode: 'bigint' })
       .default(0n)
@@ -124,14 +133,27 @@ export const AccountProducts = pgTable(
       .default('0.00')
       .notNull(),
 
-    // loan fees...
+    // loan info...
     chargeCalculationType: chargeCalculationTypeEnum('charge_calculation_type')
       .$type<ChargeCalculationType>()
       .default(ChargeCalculationType.Fixed),
     chargeTime: chargeTimeEnum('charge_time')
       .$type<ChargeTime>()
       .default(ChargeTime.Upfront),
-    chargeValue: bigint('charge_value', { mode: 'bigint' }),
+    chargeValue: decimal('charge_value', { precision: 12, scale: 4 }),
+    repaymentFrequency: repaymentFrequencyEnum(
+      'repayment_frequency',
+    ).$type<LoanRepaymentFrequency | null>(),
+    repaymentProcessingStrategy: repaymentProcessingStrategyEnum(
+      'repayment_processing_strategy',
+    ).$type<RepaymentProcessingStrategy | null>(),
+    interestRateType: interestRateTypeEnum(
+      'interest_rate_type',
+    ).$type<InterestRateType | null>(),
+    moratoriumPeriod: integer('moratorium_period').default(0),
+    moratoriumType: moratoriumTypeEnum('moratorium_type')
+      .$type<MoratoriumType>()
+      .default(MoratoriumType.None),
 
     // General Ledger (GL) Accounting Mappings
     controlGlAccountId: varchar('control_gl_account_id', {
@@ -161,10 +183,6 @@ export const AccountProducts = pgTable(
   },
   (table) => ({
     tenantIdx: index('idx_account_products_tenant').on(table.tenantId),
-    // tenantStatusIdx: index('idx_account_products_tenant_status').on(
-    //   table.tenantId,
-    //   table.status,
-    // ),
     tenantCodeUnique: unique('uq_account_products_tenant_code').on(
       table.tenantId,
       table.code,

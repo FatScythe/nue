@@ -5,6 +5,7 @@ import { Pool } from 'pg';
 import { runSeedTask } from '../../seed.runner';
 import { DEFAULT_GL_DEPOSIT_CODE } from '../database.constant';
 import * as schema from '../schemas';
+import { seedAccountProducts } from './handlers/account_product.seed';
 import { seedAccounts } from './handlers/account.seed';
 import { seedBusinessTenant } from './handlers/business.seed';
 import { seedCustomers } from './handlers/customer.seed';
@@ -78,7 +79,15 @@ async function runSeeds() {
         }),
       );
 
-      // Step 8: Accounts
+      // Step 8: Account-Product
+      const accountProducts = await runSeedTask('Account Products', () =>
+        seedAccountProducts(tx, {
+          tenantId: business.id,
+          genLedger,
+        }),
+      );
+
+      // Step 9: Accounts
       const accounts = await runSeedTask('Accounts', () =>
         seedAccounts(tx, {
           tenantId: business.id,

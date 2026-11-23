@@ -7,12 +7,14 @@ import {
   IsOptional,
   IsString,
   IsUUID,
-  Length,
   Min,
 } from 'class-validator';
 import moment from 'moment';
 
-import { DEFAULT_FEMALE_CUSTOMER_ID } from '@libs/database';
+import {
+  DEFAULT_ACC_PRODUCT_SAVINGS_ID,
+  DEFAULT_FEMALE_CUSTOMER_ID,
+} from '@libs/database';
 import {
   DATE_FORMAT,
   IsNumericString,
@@ -30,6 +32,15 @@ export class CreateSavingsAccountDto {
   @IsOptional()
   @IsBoolean()
   activate: boolean = false;
+
+  @ApiPropertyOptional({
+    description: 'Product Id for savings account to be created',
+    example: DEFAULT_ACC_PRODUCT_SAVINGS_ID,
+  })
+  @IsNotEmpty()
+  @IsString()
+  @IsUUID('7')
+  productId: string;
 
   @ApiPropertyOptional({
     description: 'External reference identifier',
@@ -57,15 +68,6 @@ export class CreateSavingsAccountDto {
   @IsString()
   accountName?: string;
 
-  // @ApiProperty({
-  //   description:
-  //     'Identifier of the savings product associated with this account',
-  //   example: 101,
-  // })
-  // @IsInt()
-  // @IsNotEmpty()
-  // productId: number;
-
   @ApiPropertyOptional({
     description: 'Creation date in YYYY-MM-DD format',
     example: moment().format(DATE_FORMAT),
@@ -86,12 +88,12 @@ export class CreateSavingsAccountDto {
   openingBalance?: string;
 
   @ApiPropertyOptional({
-    example: '10101',
-    description: 'Cash / Vault GL code to debit for opening balance funding',
+    description:
+      'Cash/Vault GL code used to fund the opening balance (defaults to Main Cash Vault if omitted)',
+    example: '1000-01',
   })
-  @IsValidReference()
-  @Length(1, 10)
   @IsOptional()
+  @IsString()
   cashGlCode?: string;
 
   @ApiPropertyOptional({
@@ -118,22 +120,4 @@ export class CreateSavingsAccountDto {
   @IsString()
   @IsOptional()
   lockPeriodEnd?: string;
-
-  @ApiProperty({
-    example: '1010',
-    description: 'Savings account control gl code',
-  })
-  @IsValidReference()
-  @Length(1, 10)
-  @IsNotEmpty()
-  depositGlCode: string;
-
-  @ApiProperty({
-    example: '3310',
-    description: 'Savings account fee gl code',
-  })
-  @IsValidReference()
-  @Length(1, 10)
-  @IsOptional()
-  feeGlCode?: string;
 }

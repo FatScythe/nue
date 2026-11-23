@@ -171,3 +171,12 @@ export interface CustomerLoopEntries {
 export interface AccountLoopEntries {
   nuban?: string;
 }
+
+export interface AccountOverrideEntry {
+  field: string; // e.g., 'interestRate', 'minBalance', 'adminFee'
+  previousValue: string; // The product default or prior value
+  newValue: string; // The custom overridden value
+  reason: string; // Mandatory business justification (e.g., "Negotiated VIP rate")
+  approvedBy: string; // User ID of the manager/admin who authorized it
+  createdAt: string; // ISO timestamp of when the override was applied
+}

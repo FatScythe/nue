@@ -6,10 +6,3 @@ export enum AccountStatus {
   Closed = 'closed', // relationship terminated: account is inactive and cannot be reused
   Rejected = 'rejected', // onboarding failed: application was turned down during the pending stage
 }
-
-export enum AccountType {
-  Savings = 'savings',
-  Loan = 'loan',
-  // Current = 'current',
-  // FixedDeposit = 'fixed_deposit',
-}

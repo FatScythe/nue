@@ -10,11 +10,12 @@ import {
   IsOptional,
   IsPhoneNumber,
   IsString,
-  Length,
+  IsUUID,
   ValidateIf,
 } from 'class-validator';
 import moment from 'moment';
 
+import { DEFAULT_ACC_PRODUCT_SAVINGS_ID } from '@libs/database';
 import {
   CustomerGender,
   CustomerTier,
@@ -71,32 +72,25 @@ export class CreateCustomerDto {
   @IsOptional()
   createSavingsAccount: boolean = false;
 
-  @ValidateIf((dto) => dto.createSavingsAccount)
-  @ApiProperty({
-    example: '1010',
-    description: 'Savings account control gl code',
+  @ApiPropertyOptional({
+    description: 'Product Id for savings account to be created',
+    default: null,
+    example: DEFAULT_ACC_PRODUCT_SAVINGS_ID,
   })
-  @IsValidReference()
-  @Length(1, 10)
+  @ValidateIf((dto) => dto.createSavingsAccount)
   @IsNotEmpty()
-  depositGlCode?: string;
+  @IsString()
+  @IsUUID('7')
+  savingsAccountProductId?: string;
 
-  @ValidateIf((dto) => dto.createSavingsAccount)
-  @ApiProperty({
-    example: '3310',
-    description: 'Savings account fee gl code',
+  @ApiPropertyOptional({
+    description:
+      'Cash/Vault GL code used to fund the opening balance (defaults to Main Cash Vault if omitted)',
+    example: '1000-01',
   })
-  @IsValidReference()
-  @Length(1, 10)
-  @IsOptional()
-  feeGlCode?: string;
-
-  // @ValidateIf((dto) => dto.createSavingsAccount)
-  // @IsInt()
-  // @IsNotEmpty({
-  //   message: 'product id is required to create an customer account',
-  // })
-  // productId: number;
+  @IsNotEmpty()
+  @IsString()
+  cashGlCode?: string;
 
   @ApiPropertyOptional({
     description: 'Date of creation in YYYY-MM-DD format',

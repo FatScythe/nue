@@ -1,7 +1,16 @@
 // utils.ts
 import { pgEnum } from 'drizzle-orm/pg-core';
 
-import { Resources } from '@libs/database/drizzle/enums';
+import {
+  AccountProductType,
+  ChargeCalculationType,
+  ChargeTime,
+  InterestRateType,
+  LoanRepaymentFrequency,
+  MoratoriumType,
+  RepaymentProcessingStrategy,
+  Resources,
+} from '@libs/database/drizzle/enums';
 import { RolePermissions } from '@libs/database/drizzle/types';
 
 export enum Currency {
@@ -14,6 +23,42 @@ export const dbCurrencyEnum = pgEnum(
   Object.values(Currency) as [string, ...string[]],
 );
 
+export const accountTypeEnum = pgEnum(
+  'account_type',
+  Object.values(AccountProductType) as [string, ...string[]],
+);
+
+// loan enums...
+export const repaymentFrequencyEnum = pgEnum(
+  'repayment_frequency',
+  Object.values(LoanRepaymentFrequency) as [string, ...string[]],
+);
+
+export const interestRateTypeEnum = pgEnum(
+  'interest_rate_type',
+  Object.values(InterestRateType) as [string, ...string[]],
+);
+
+export const moratoriumTypeEnum = pgEnum(
+  'moratorium_type',
+  Object.values(MoratoriumType) as [string, ...string[]],
+);
+
+export const chargeCalculationTypeEnum = pgEnum(
+  'charge_type',
+  Object.values(ChargeCalculationType) as [string, ...string[]],
+);
+
+export const chargeTimeEnum = pgEnum(
+  'charge_time',
+  Object.values(ChargeTime) as [string, ...string[]],
+);
+export const repaymentProcessingStrategyEnum = pgEnum(
+  'repayment_processing_strategy',
+  Object.values(RepaymentProcessingStrategy) as [string, ...string[]],
+);
+
+// portal role permission default...
 export const DEFAULT_PERMISSION = {
   [Resources.Customer]: {
     view: false,

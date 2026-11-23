@@ -5,8 +5,8 @@ import { and, eq } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import {
+  AccountProductType,
   Accounts,
-  AccountType,
   DATABASE_CONNECTION,
   GeneralLedgerRepository,
   GeneralLedgers,
@@ -56,7 +56,7 @@ export class TransactionService {
     const response = await this.gLedgerService.postMultiLegTransfer(
       payload,
       context,
-      opts,
+      opts?.dbTrnx || this.db,
     );
 
     if (!response.result && opts?.throwApiError) {
@@ -122,7 +122,7 @@ export class TransactionService {
     let feeGlId;
 
     if (this.calc.isGreaterThan(feeAmountMajor, '0')) {
-      if (senderAcc.type === AccountType.Savings) {
+      if (senderAcc.type === AccountProductType.Savings) {
         const details = await this.db.query.SavingsDetails.findFirst({
           columns: { feeIncomeGlAccountId: true },
           where: and(
@@ -131,7 +131,7 @@ export class TransactionService {
           ),
         });
         feeGlId = details?.feeIncomeGlAccountId;
-      } else if (senderAcc.type === AccountType.Loan) {
+      } else if (senderAcc.type === AccountProductType.Loan) {
         const details = await this.db.query.LoanDetails.findFirst({
           columns: { feeIncomeGlAccountId: true },
           where: and(

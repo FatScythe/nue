@@ -2,11 +2,13 @@ import {
   bigint,
   index,
   integer,
+  jsonb,
   pgTable,
   timestamp,
   varchar,
 } from 'drizzle-orm/pg-core';
 
+import { AccountOverrideEntry } from '../types';
 import { Accounts } from './account';
 import { Businesses } from './business';
 import { GeneralLedgers } from './general_ledger';
@@ -21,6 +23,12 @@ export const SavingsDetails = pgTable(
     tenantId: integer('tenant_id')
       .notNull()
       .references(() => Businesses.id, { onDelete: 'restrict' }),
+
+    // for when the account product field(s) wants to overriden for a specific account...
+    overrides: jsonb('overrides')
+      .$type<AccountOverrideEntry[]>()
+      .default([])
+      .notNull(),
 
     targetAmount: bigint('target_amount', { mode: 'bigint' }), // nullable for basic deposit Accounts...
     targetDate: timestamp('target_date', { withTimezone: true }), // nullable for basic deposit Accounts...

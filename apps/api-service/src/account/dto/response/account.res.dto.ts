@@ -4,8 +4,8 @@ import { Expose, Type } from 'class-transformer';
 import moment from 'moment';
 
 import {
+  AccountProductType,
   AccountStatus,
-  AccountType,
   DEFAULT_BUSINESS_ACCOUNT_ID,
   DEFAULT_BUSINESS_CUSTOMER_ID,
 } from '@libs/database';
@@ -31,9 +31,12 @@ export class AccountItemRespDto {
   @Expose()
   customerId: string;
 
-  @ApiProperty({ enum: AccountType, example: AccountType.Savings })
+  @ApiProperty({
+    enum: AccountProductType,
+    example: AccountProductType.Savings,
+  })
   @Expose()
-  type: AccountType;
+  type: AccountProductType;
 
   @ApiProperty({ enum: AccountStatus, example: AccountStatus.Active })
   @Expose()

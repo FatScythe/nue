@@ -1,9 +1,9 @@
-import { sql } from 'drizzle-orm';
 import {
   bigint,
   decimal,
   index,
   integer,
+  jsonb,
   numeric,
   pgEnum,
   pgTable,
@@ -22,42 +22,22 @@ import {
   RepaymentProcessingStrategy,
 } from '@libs/database/drizzle/enums';
 
+import { AccountOverrideEntry } from '../types';
 import { Accounts } from './account';
 import { Businesses } from './business';
 import { GeneralLedgers } from './general_ledger';
-
-export const repaymentFrequencyEnum = pgEnum(
-  'repayment_frequency',
-  Object.values(LoanRepaymentFrequency) as [string, ...string[]],
-);
-
-export const interestRateTypeEnum = pgEnum(
-  'interest_rate_type',
-  Object.values(InterestRateType) as [string, ...string[]],
-);
+import {
+  chargeCalculationTypeEnum,
+  chargeTimeEnum,
+  interestRateTypeEnum,
+  moratoriumTypeEnum,
+  repaymentFrequencyEnum,
+  repaymentProcessingStrategyEnum,
+} from './utils';
 
 export const loanStatusEnum = pgEnum(
   'loan_status',
   Object.values(LoanStatus) as [string, ...string[]],
-);
-
-export const moratoriumTypeEnum = pgEnum(
-  'moratorium_type',
-  Object.values(MoratoriumType) as [string, ...string[]],
-);
-
-export const chargeCalculationTypeEnum = pgEnum(
-  'charge_type',
-  Object.values(ChargeCalculationType) as [string, ...string[]],
-);
-
-export const chargeTimeEnum = pgEnum(
-  'charge_time',
-  Object.values(ChargeTime) as [string, ...string[]],
-);
-export const repaymentProcessingStrategyEnum = pgEnum(
-  'repayment_processing_strategy',
-  Object.values(RepaymentProcessingStrategy) as [string, ...string[]],
 );
 
 export const LoanDetails = pgTable(
@@ -79,41 +59,37 @@ export const LoanDetails = pgTable(
     outstandingBalance: bigint('outstanding_balance', {
       mode: 'bigint',
     }).notNull(),
-    tenor: integer('tenor').notNull(), // tenor in months/days...
-    repaymentFrequency: repaymentFrequencyEnum('repayment_frequency')
-      .default(LoanRepaymentFrequency.Monthly)
-      .$type<LoanRepaymentFrequency>()
+    // for when the account product field(s) wants to overriden for a specific account...
+    overrides: jsonb('overrides')
+      .$type<AccountOverrideEntry[]>()
+      .default([])
       .notNull(),
-    interestRate: numeric('interest_rate', { precision: 5, scale: 2 })
-      .default('0.00')
-      .notNull(),
-    interestRateType: interestRateTypeEnum('interest_rate_type')
-      .default(InterestRateType.DecliningBalance)
-      .$type<InterestRateType>()
-      .notNull(),
+    tenor: integer('tenor'), // tenor count based on repayment freq...
+    repaymentFrequency: repaymentFrequencyEnum(
+      'repayment_frequency',
+    ).$type<LoanRepaymentFrequency | null>(),
+    interestRate: numeric('interest_rate', { precision: 5, scale: 2 }).default(
+      '0.00',
+    ),
+    interestRateType: interestRateTypeEnum(
+      'interest_rate_type',
+    ).$type<InterestRateType | null>(),
     status: loanStatusEnum('status')
       .default(LoanStatus.Active)
       .$type<LoanStatus>()
       .notNull(),
-    chargeCalculationType: chargeCalculationTypeEnum('charge_calculation_type')
-      .$type<ChargeCalculationType>()
-      .default(ChargeCalculationType.Fixed)
-      .notNull(),
-    chargeTime: chargeTimeEnum('charge_time')
-      .$type<ChargeTime>()
-      .default(ChargeTime.Upfront)
-      .notNull(),
-    chargeValue: decimal('charge_value', { precision: 12, scale: 4 }).notNull(),
-    moratoriumType: moratoriumTypeEnum('moratorium_type')
-      .$type<MoratoriumType>()
-      .default(MoratoriumType.None)
-      .notNull(),
-    moratoriumPeriod: integer('moratorium_period').default(0).notNull(),
+    chargeCalculationType: chargeCalculationTypeEnum(
+      'charge_calculation_type',
+    ).$type<ChargeCalculationType | null>(),
+    chargeTime: chargeTimeEnum('charge_time').$type<ChargeTime | null>(),
+    chargeValue: decimal('charge_value', { precision: 12, scale: 4 }),
+    moratoriumType: moratoriumTypeEnum(
+      'moratorium_type',
+    ).$type<MoratoriumType | null>(),
+    moratoriumPeriod: integer('moratorium_period'),
     repaymentProcessingStrategy: repaymentProcessingStrategyEnum(
       'repayment_processing_strategy',
-    )
-      .$type<RepaymentProcessingStrategy>()
-      .default(RepaymentProcessingStrategy.PCI),
+    ).$type<RepaymentProcessingStrategy | null>(),
     repaymentStartDate: timestamp('repayment_start_date', {
       withTimezone: true,
     }).notNull(),
@@ -121,9 +97,9 @@ export const LoanDetails = pgTable(
     closedAt: timestamp('closed_at', { withTimezone: true }),
     approvalNote: text('approval_note'),
     declineReason: text('decline_reason'),
-    incomeGlAccountId: varchar('income_gl_account_id', { length: 36 })
-      .notNull()
-      .references(() => GeneralLedgers.id, { onDelete: 'restrict' }), // interest / profit income GL...
+    incomeGlAccountId: varchar('income_gl_account_id', {
+      length: 36,
+    }).references(() => GeneralLedgers.id, { onDelete: 'restrict' }), // interest / profit income GL...
     feeIncomeGlAccountId: varchar('fee_income_gl_account_id', {
       length: 36,
     }).references(() => GeneralLedgers.id, { onDelete: 'restrict' }), // processing / admin fee GL...

@@ -4,7 +4,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 
 import { DatabaseModule, MongoDatabaseModule } from '@libs/database';
 import { CalculatorModule } from '@libs/common';
-import { GLedgerModule } from '@libs/modules';
+import { GAccountModule, GLedgerModule } from '@libs/modules';
 import {
   BackgroundProcessModule,
   BULLMQ_DEFAULT_QUEUE,
@@ -33,6 +33,7 @@ import { WorkerService } from './worker-service.service';
     BackgroundProcessModule,
     EmailModule,
     GLedgerModule,
+    GAccountModule,
     BullModule.forRootAsync({
       imports: [ConfigModule],
       inject: [ConfigService],

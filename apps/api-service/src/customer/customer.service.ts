@@ -1,15 +1,15 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 
 import { plainToInstance } from 'class-transformer';
-import { and, eq, ilike, inArray, isNull, or, SQL } from 'drizzle-orm';
+import { and, eq, ilike, isNull, or, SQL } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import moment from 'moment';
 
 import {
+  AccountProductType,
   // AccountProducts,
   // AccountProductStatus,
   AccountStatus,
-  AccountType,
   CustomerGender,
   CustomerRepository,
   CustomerStatus,
@@ -32,6 +32,7 @@ import {
   CoreReqUser,
   DATE_FORMAT,
 } from '@libs/common';
+import { GAccountService } from '@libs/modules';
 
 import { AccountService } from '../account/account.service';
 import { ApiErrorCode } from '../common/enums';
@@ -57,6 +58,7 @@ export class CustomerService {
     private readonly generalLedgerRepo: GeneralLedgerRepository,
     private readonly accountService: AccountService,
     private readonly calc: Calculator,
+    private readonly gAccountService: GAccountService,
   ) {}
 
   async createCustomer(
@@ -187,51 +189,27 @@ export class CustomerService {
 
       customerId = customer.id;
 
-      if (dto.createSavingsAccount) {
-        const feeGlCode = dto.feeGlCode;
-        const depositGlCode = dto.depositGlCode;
+      if (dto.createSavingsAccount && dto.savingsAccountProductId) {
+        const openingBalanceGlCode = dto.cashGlCode;
+        let cashGlId: string | null = null;
 
-        if (!depositGlCode)
-          throw new ApiException(
-            ApiErrorCode.BadRequest,
-            'please provide deposit gl code',
-            {
-              error_code: 'CC0006',
-            },
-          );
+        if (openingBalanceGlCode) {
+          const glAccount = await this.generalLedgerRepo.findOne({
+            where: and(
+              eq(GeneralLedgers.code, openingBalanceGlCode),
+              eq(GeneralLedgers.tenantId, user.tenantId!),
+              isNull(GeneralLedgers.deletedAt),
+            ),
+            selectFn: (glTable) => ({
+              id: glTable.id,
+              code: glTable.code,
+            }),
+          });
 
-        const glCodes = Array.from(
-          new Set([depositGlCode, feeGlCode].filter(Boolean) as string[]),
-        );
+          cashGlId = glAccount?.id || null;
+        }
 
-        const glAccounts = await this.generalLedgerRepo.findAll({
-          where: and(
-            inArray(GeneralLedgers.code, glCodes),
-            eq(GeneralLedgers.tenantId, user.tenantId!),
-            isNull(GeneralLedgers.deletedAt),
-          ),
-          selectFn: (glTable) => ({
-            id: glTable.id,
-            code: glTable.code,
-          }),
-        });
-
-        const depositGlId =
-          glAccounts.find((acc) => acc.code === depositGlCode)?.id ?? null;
-        const feeGlId = feeGlCode
-          ? (glAccounts.find((acc) => acc.code === feeGlCode)?.id ?? null)
-          : null;
-
-        if (!depositGlId)
-          throw new ApiException(
-            ApiErrorCode.BadRequest,
-            'invalid deposit gl code',
-            {
-              error_code: 'CC0007',
-            },
-          );
-
-        if (feeGlCode && !feeGlId)
+        if (openingBalanceGlCode && !cashGlId)
           throw new ApiException(
             ApiErrorCode.BadRequest,
             'invalid fee gl code',
@@ -249,11 +227,11 @@ export class CustomerService {
         const accountResult = await this.accountService.createAccountRecord(
           {
             customerId: customer.id,
-            // productId: dto.productId, // Product feature temporarily bypassed
-            type: AccountType.Savings,
-            controlGlAccountId: depositGlId,
+            productId: dto.savingsAccountProductId,
+            productType: AccountProductType.Savings,
             accountName: effectiveAccountName,
-            openingBalance: '0', // TODO: Opening balance gl transaction...
+            openingBalanceMajor: '0', // TODO: Opening balance gl transaction...
+            openingCashGlId: cashGlId,
             officeId: dto.officeId,
             userId: user.id,
             tenantId: user.tenantId!,
@@ -269,7 +247,7 @@ export class CustomerService {
           accountId: accountResult.accountId,
           tenantId: user.tenantId!,
           withdrawalCountThisMonth: 0,
-          ...(feeGlId && { feeIncomeGlAccountId: feeGlId }),
+          feeIncomeGlAccountId: null,
           targetAmount: null,
           targetDate: null,
           lockPeriodEnd: null,
@@ -382,6 +360,8 @@ export class CustomerService {
         },
         account: {
           id: Accounts.id,
+          tenantId: Accounts.tenantId,
+          productId: Accounts.productId,
           accountNumber: Accounts.accountNumber,
           accountName: Accounts.accountName,
           status: Accounts.status,
@@ -409,54 +389,95 @@ export class CustomerService {
       );
     }
 
-    const result = rows.reduce<GetCustomerWithAccountsResponseDto | null>(
-      (acc, row) => {
-        const formattedDateOfBirth = row.customer.dateOfBirth
-          ? moment(row.customer.dateOfBirth).format(DATE_FORMAT)
-          : undefined;
+    const tenantId = user.tenantId!;
 
-        const formattedDateOfIncorporation = row.customer.dateOfIncorporation
-          ? moment(row.customer.dateOfIncorporation).format(DATE_FORMAT)
-          : undefined;
-
-        // calculate available balance: (bookBalance - lienAmount) + overdraftLimit....
-        const overdraftLimit = BigInt('0');
-        const availableBalance = this.calc.add(
-          this.calc.subtract(row.account.bookBalance, row.account.lienAmount),
-          overdraftLimit,
-        );
-
-        const account = row.account?.id
-          ? ({
-              ...row.account,
-              availableBalance: this.calc.toMajorStr(availableBalance, this.DP),
-              bookBalance: this.calc.toMajorStr(
-                row.account.bookBalance,
-                this.DP,
-              ),
-            } as AccountResponseDto)
-          : null;
-
-        if (!acc) {
+    // resolve account details, product config, and available balance for each linked account...
+    const resolvedRows = await Promise.all(
+      rows.map(async (row) => {
+        if (!row.account?.id || !row.account.type) {
           return {
-            ...row.customer,
-            firstName: row.customer.firstName ?? undefined,
-            lastName: row.customer.lastName ?? undefined,
-            businessName: row.customer.businessName ?? undefined,
-            dateOfBirth: formattedDateOfBirth,
-            dateOfIncorporation: formattedDateOfIncorporation,
-            accounts: account ? [account] : [],
+            ...row,
+            resolvedAccount: null,
           };
         }
 
-        if (account && acc.accounts) {
-          acc.accounts.push(account);
-        }
+        const { product, loanDetails, savingsDetails } =
+          await this.gAccountService.resolveAccountDetailsWithConfig({
+            accountId: row.account.id,
+            tenantId,
+            account: {
+              id: row.account.id,
+              type: row.account.type,
+              status: row.account.status,
+              tenantId: row.account.tenantId,
+              productId: row.account.productId,
+              bookBalance: row.account.bookBalance,
+              lienAmount: row.account.lienAmount,
+            },
+            tx: this.db,
+          });
 
-        return acc;
-      },
-      null,
+        const availableBalance =
+          await this.gAccountService.resolveAvailableBalance({
+            account: {
+              id: row.account.id,
+              tenantId: row.account.tenantId ?? tenantId,
+              type: row.account.type,
+              productId: row.account.productId,
+              bookBalance: row.account.bookBalance,
+              lienAmount: row.account.lienAmount,
+            },
+            product,
+            accountDetails: savingsDetails ?? loanDetails,
+            tx: this.db,
+          });
+
+        return {
+          ...row,
+          resolvedAccount: {
+            ...row.account,
+            availableBalance: this.calc.toMajorStr(availableBalance, this.DP),
+            bookBalance: this.calc.toMajorStr(row.account.bookBalance, this.DP),
+            savingsDetails,
+            loanDetails,
+          } as AccountResponseDto,
+        };
+      }),
     );
+
+    const result =
+      resolvedRows.reduce<GetCustomerWithAccountsResponseDto | null>(
+        (acc, row) => {
+          const formattedDateOfBirth = row.customer.dateOfBirth
+            ? moment(row.customer.dateOfBirth).format(DATE_FORMAT)
+            : undefined;
+
+          const formattedDateOfIncorporation = row.customer.dateOfIncorporation
+            ? moment(row.customer.dateOfIncorporation).format(DATE_FORMAT)
+            : undefined;
+
+          const account = row.resolvedAccount;
+
+          if (!acc) {
+            return {
+              ...row.customer,
+              firstName: row.customer.firstName ?? undefined,
+              lastName: row.customer.lastName ?? undefined,
+              businessName: row.customer.businessName ?? undefined,
+              dateOfBirth: formattedDateOfBirth,
+              dateOfIncorporation: formattedDateOfIncorporation,
+              accounts: account ? [account] : [],
+            };
+          }
+
+          if (account && acc.accounts) {
+            acc.accounts.push(account);
+          }
+
+          return acc;
+        },
+        null,
+      );
 
     return plainToInstance(GetCustomerWithAccountsResponseDto, result);
   }

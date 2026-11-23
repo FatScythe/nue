@@ -20,6 +20,7 @@ import {
   CoreReqUser,
   LIEN_EXPIRATION_SWEEP_HOURS,
 } from '@libs/common';
+import { GAccountService } from '@libs/modules';
 //libs...
 import { BackgroundProcess, LienWorkerEnum } from '@libs/background-process';
 
@@ -35,6 +36,7 @@ export class LienService {
     private readonly lienRepo: LienRepository,
     private readonly calc: Calculator,
     private readonly backgroundProcess: BackgroundProcess,
+    private readonly gAccountService: GAccountService,
   ) {}
 
   async placeLien(dto: PlaceLienDto, user: CoreReqUser) {
@@ -99,12 +101,12 @@ export class LienService {
       // convert incoming major currency (e.g. "100.50") to minor unit string...
       const lienAmountMinor = this.calc.toMinor(lienAmountMajor);
 
-      // calculate available balance: (bookBalance - lienAmount) + overdraftLimit....
-      const overdraftLimit = 0n;
-      const availableBalance = this.calc.add(
-        this.calc.subtract(account.bookBalance, account.lienAmount),
-        overdraftLimit,
-      );
+      // resolve available balance using account, product/override overdraft config, and transaction...
+      const availableBalance =
+        await this.gAccountService.resolveAvailableBalance({
+          account,
+          tx,
+        });
 
       // check available balance against requested lien amount...
       const isInsufficientBalance = this.calc.isLessThan(

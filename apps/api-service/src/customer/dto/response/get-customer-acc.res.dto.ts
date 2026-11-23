@@ -11,8 +11,8 @@ import {
 } from 'class-validator';
 
 import {
+  AccountProductType,
   AccountStatus,
-  AccountType,
   CustomerGender,
   CustomerStatus,
   CustomerType,
@@ -46,11 +46,14 @@ export class AccountResponseDto {
   @IsEnum(AccountStatus)
   status: AccountStatus | string;
 
-  @ApiProperty({ enum: AccountType, example: AccountType.Savings })
+  @ApiProperty({
+    enum: AccountProductType,
+    example: AccountProductType.Savings,
+  })
   @Expose()
   @IsNotEmpty()
-  @IsEnum(AccountType)
-  type: AccountType | string;
+  @IsEnum(AccountProductType)
+  type: AccountProductType | string;
 
   @ApiProperty({ example: '980' })
   @Expose()

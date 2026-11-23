@@ -3,8 +3,8 @@ import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsEnum, IsOptional, IsString } from 'class-validator';
 
 import {
+  AccountProductType,
   AccountStatus,
-  AccountType,
   DEFAULT_BUSINESS_CUSTOMER_ID,
 } from '@libs/database';
 import { PaginationParamDto } from '@libs/common/dto';
@@ -18,10 +18,13 @@ export class GetAccountsQueryDto extends PaginationParamDto {
   @IsOptional()
   customerId?: string;
 
-  @ApiPropertyOptional({ enum: AccountType, example: AccountType.Savings })
-  @IsEnum(AccountType)
+  @ApiPropertyOptional({
+    enum: AccountProductType,
+    example: AccountProductType.Savings,
+  })
+  @IsEnum(AccountProductType)
   @IsOptional()
-  type?: AccountType;
+  type?: AccountProductType;
 
   @ApiPropertyOptional({ enum: AccountStatus, example: AccountStatus.Closed })
   @IsEnum(AccountStatus)

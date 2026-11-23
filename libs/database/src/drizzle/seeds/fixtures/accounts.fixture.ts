@@ -1,4 +1,5 @@
 import {
+  DEFAULT_ACC_PRODUCT_SAVINGS_ID,
   DEFAULT_BUSINESS_ACCOUNT_ID,
   DEFAULT_BUSINESS_CUSTOMER_ID,
   DEFAULT_FEMALE_ACCOUNT_ID,
@@ -6,7 +7,10 @@ import {
   DEFAULT_MALE_ACCOUNT_ID,
   DEFAULT_MALE_CUSTOMER_ID,
 } from '@libs/database/drizzle/database.constant';
-import { AccountStatus, AccountType } from '@libs/database/drizzle/enums';
+import {
+  AccountProductType,
+  AccountStatus,
+} from '@libs/database/drizzle/enums';
 import { Accounts, Currency } from '@libs/database/drizzle/schemas';
 
 import { CUSTOMERS_FIXTURE } from './customers.fixture';
@@ -47,7 +51,8 @@ export const ACCOUNTS_FIXTURE: Omit<
     currency: Currency.Ngn,
     status: AccountStatus.Active,
     customerId: maleCustomer.id,
-    type: AccountType.Savings,
+    type: AccountProductType.Savings,
+    productId: DEFAULT_ACC_PRODUCT_SAVINGS_ID,
   },
   {
     id: DEFAULT_FEMALE_ACCOUNT_ID,
@@ -65,7 +70,8 @@ export const ACCOUNTS_FIXTURE: Omit<
     currency: Currency.Ngn,
     status: AccountStatus.Active,
     customerId: femaleCustomer.id,
-    type: AccountType.Savings,
+    type: AccountProductType.Savings,
+    productId: DEFAULT_ACC_PRODUCT_SAVINGS_ID,
   },
   {
     id: DEFAULT_BUSINESS_ACCOUNT_ID,
@@ -77,6 +83,7 @@ export const ACCOUNTS_FIXTURE: Omit<
     currency: Currency.Ngn,
     status: AccountStatus.Active,
     customerId: businessCustomer.id,
-    type: AccountType.Savings,
+    type: AccountProductType.Savings,
+    productId: DEFAULT_ACC_PRODUCT_SAVINGS_ID,
   },
 ];

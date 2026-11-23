@@ -9,6 +9,7 @@ import { uuidv7 } from 'uuidv7';
 
 import * as schema from '@libs/database';
 import {
+  AccountProducts,
   Accounts,
   AccountStatus,
   DATABASE_CONNECTION,
@@ -22,7 +23,7 @@ import {
   TransactionStatus,
 } from '@libs/database';
 import { Calculator, DATE_FORMAT } from '@libs/common';
-import { GLedgerService } from '@libs/modules';
+import { GAccountService, GLedgerService } from '@libs/modules';
 import {
   BackgroundProcess,
   BULLMQ_DEFAULT_QUEUE_SETTING,
@@ -46,6 +47,7 @@ export class LoanProcessor extends BaseWorkerHost {
     private readonly calc: Calculator,
     private readonly backgroundProcess: BackgroundProcess,
     private readonly ledgerService: GLedgerService,
+    private readonly gAccountService: GAccountService,
   ) {
     super();
   }
@@ -149,11 +151,7 @@ export class LoanProcessor extends BaseWorkerHost {
       const [result] = await tx
         .select({
           loanDetail: LoanDetails,
-          accountDetail: {
-            bookBalance: Accounts.bookBalance,
-            controlGlAccountId: Accounts.controlGlAccountId,
-            officeId: Accounts.officeId,
-          },
+          accountDetail: Accounts,
         })
         .from(LoanDetails)
         .innerJoin(Accounts, eq(Accounts.id, LoanDetails.accountId))
@@ -161,6 +159,7 @@ export class LoanProcessor extends BaseWorkerHost {
           and(
             eq(LoanDetails.accountId, accountId),
             eq(LoanDetails.tenantId, tenantId),
+            isNull(Accounts.deletedAt),
           ),
         )
         .for('update'); // this will lock the account and loan details...
@@ -174,49 +173,93 @@ export class LoanProcessor extends BaseWorkerHost {
 
       const { loanDetail, accountDetail } = result;
 
+      // resolve loan product & detail overrides via GAccountService...
+      const { product: loanProduct, loanDetails: resolvedLoanDetail } =
+        await this.gAccountService.resolveAccountDetailsWithConfig({
+          accountId,
+          tenantId,
+          account: accountDetail,
+          accountDetails: loanDetail,
+          tx,
+        });
+
+      const effectiveLoanDetail = resolvedLoanDetail ?? loanDetail;
+
       if (
-        !loanDetail ||
-        (loanDetail.status !== LoanStatus.Disbursed &&
-          loanDetail.status !== LoanStatus.Active)
+        !effectiveLoanDetail ||
+        (effectiveLoanDetail.status !== LoanStatus.Disbursed &&
+          effectiveLoanDetail.status !== LoanStatus.Active)
       ) {
         this.logger.warn(
-          `[LOAN_PROCESSOR]: Loan account ${accountId} is not active for repayment. Current status: ${loanDetail?.status}`,
+          `[LOAN_PROCESSOR]: Loan account ${accountId} is not active for repayment. Current status: ${effectiveLoanDetail?.status}`,
         );
         return;
       }
 
-      if (!loanDetail.repaymentAccountId) {
+      if (!effectiveLoanDetail.repaymentAccountId) {
         this.logger.error(
           `[LOAN_PROCESSOR]: Loan account ${accountId} has no linked repayment account configured.`,
         );
         return;
       }
 
-      if (!loanDetail.incomeGlAccountId) {
+      const incomeGlAccountId =
+        effectiveLoanDetail.incomeGlAccountId ??
+        loanProduct?.incomeGlAccountId ??
+        null;
+
+      if (!incomeGlAccountId) {
         this.logger.error(
           `[LOAN_PROCESSOR]: Loan account ${accountId} has no income gl configured.`,
         );
         return;
       }
 
-      //  lock and fetch customer repayment deposit/savings account...
+      const feeIncomeGlAccountId =
+        effectiveLoanDetail.feeIncomeGlAccountId ??
+        loanProduct?.feeIncomeGlAccountId ??
+        null;
+
+      const controlGlAccountId = loanProduct?.controlGlAccountId;
+
+      if (!controlGlAccountId) {
+        this.logger.error(
+          `[LOAN_PROCESSOR]: Loan account ${accountId} has no control gl configured.`,
+        );
+        return;
+      }
+
+      // lock and fetch customer repayment deposit/savings account...
       const [repaymentAccount] = await tx
         .select()
         .from(Accounts)
         .where(
           and(
-            eq(Accounts.id, loanDetail.repaymentAccountId),
+            eq(Accounts.id, effectiveLoanDetail.repaymentAccountId),
             eq(Accounts.tenantId, tenantId),
+            isNull(Accounts.deletedAt),
           ),
         )
         .for('update');
 
       if (!repaymentAccount) {
         this.logger.error(
-          `[LOAN_PROCESSOR]: Linked repayment account ${loanDetail.repaymentAccountId} not found.`,
+          `[LOAN_PROCESSOR]: Linked repayment account ${effectiveLoanDetail.repaymentAccountId} not found.`,
         );
         return;
       }
+
+      // resolve repayment account product & detail overrides...
+      const {
+        product: repaymentProduct,
+        savingsDetails: repaymentSavingsDetails,
+        loanDetails: repaymentLoanDetails,
+      } = await this.gAccountService.resolveAccountDetailsWithConfig({
+        accountId: repaymentAccount.id,
+        tenantId,
+        account: repaymentAccount,
+        tx,
+      });
 
       // check repayment account PND and active status guards...
       if (
@@ -227,7 +270,7 @@ export class LoanProcessor extends BaseWorkerHost {
           `[LOAN_PROCESSOR]: Repayment account ${repaymentAccount.id} is inactive or restricted (PND). Marking past due schedules as overdue.`,
         );
 
-        // Mark due schedules as overdue since debit cannot be performed
+        // mark due schedules as overdue since debit cannot be performed...
         await tx
           .update(LoanSchedules)
           .set({
@@ -278,20 +321,25 @@ export class LoanProcessor extends BaseWorkerHost {
         return;
       }
 
-      // compute available balance: bookBalance - lienAmount + overdraftLimit...
-      const overdraftLimit = '0';
-      let availableBalance = this.calc.add(
-        this.calc.subtract(
-          repaymentAccount.bookBalance,
-          repaymentAccount.lienAmount,
-        ),
-        overdraftLimit,
+      // compute available balance using product/detail overdraft config...
+      let availableBalance = await this.gAccountService.resolveAvailableBalance(
+        {
+          account: repaymentAccount,
+          product: repaymentProduct,
+          accountDetails: repaymentSavingsDetails ?? repaymentLoanDetails,
+          tx,
+        },
       );
 
       let totalCollectedFromAccount = '0';
       let totalPrincipalCollected = '0';
       let totalChargeCollected = '0';
       let totalInterestCollected = '0';
+
+      const repaymentStrategy =
+        effectiveLoanDetail.repaymentProcessingStrategy ??
+        loanProduct?.repaymentProcessingStrategy ??
+        RepaymentProcessingStrategy.PCI;
 
       // iterate through schedules and execute waterfall recovery...
       for (const schedule of dueSchedules) {
@@ -315,8 +363,7 @@ export class LoanProcessor extends BaseWorkerHost {
             availableBalance,
             schedule,
           },
-          loanDetail.repaymentProcessingStrategy ??
-            RepaymentProcessingStrategy.PCI,
+          repaymentStrategy,
         );
 
         if (
@@ -355,9 +402,11 @@ export class LoanProcessor extends BaseWorkerHost {
           .where(eq(LoanSchedules.id, schedule.id));
 
         // deduct from available balance loop tracking...
-        availableBalance = this.calc.subtract(
-          availableBalance,
-          calculationResult.recoveryAmount,
+        availableBalance = BigInt(
+          this.calc.subtract(
+            availableBalance,
+            calculationResult.recoveryAmount,
+          ),
         );
 
         // accumulate global run totals across all processed schedules...
@@ -389,7 +438,7 @@ export class LoanProcessor extends BaseWorkerHost {
         // credit Loan Control GL for principal portion recovered...
         if (this.calc.isGreaterThan(totalPrincipalCollected, '0')) {
           credits.push({
-            glAccountId: accountDetail.controlGlAccountId,
+            glAccountId: controlGlAccountId,
             amountMajor: this.calc.toMajorStr(
               totalPrincipalCollected,
               undefined,
@@ -400,7 +449,7 @@ export class LoanProcessor extends BaseWorkerHost {
         // credit Interest Income GL for interest portion recovered...
         if (this.calc.isGreaterThan(totalInterestCollected, '0')) {
           credits.push({
-            glAccountId: loanDetail.incomeGlAccountId,
+            glAccountId: incomeGlAccountId,
             amountMajor: this.calc.toMajorStr(
               totalInterestCollected,
               undefined,
@@ -409,20 +458,21 @@ export class LoanProcessor extends BaseWorkerHost {
         }
 
         // credit Fee Income GL for charge/fee portion recovered...
-        const debitLoanCharge =
+        const debitLoanCharge = Boolean(
           this.calc.isGreaterThan(totalChargeCollected, '0') &&
-          loanDetail.feeIncomeGlAccountId;
+          feeIncomeGlAccountId,
+        );
 
-        if (debitLoanCharge) {
+        if (debitLoanCharge && feeIncomeGlAccountId) {
           credits.push({
-            glAccountId: loanDetail.feeIncomeGlAccountId!,
+            glAccountId: feeIncomeGlAccountId,
             amountMajor: this.calc.toMajorStr(totalChargeCollected, undefined),
           });
         }
 
-        const reference = `LOAN_RP_${loanDetail.accountId}_${Date.now()}`;
+        const reference = `LOAN_RP_${effectiveLoanDetail.accountId}_${Date.now()}`;
 
-        // execute multi-leg double-entry posting...
+        // execute multi-leg double-entry posting with mandatory tx arg and prefetched configs...
         await this.ledgerService.postMultiLegTransfer(
           {
             credits,
@@ -436,23 +486,36 @@ export class LoanProcessor extends BaseWorkerHost {
               },
             ],
             operationType: 'debit',
-            comments: `Loan repayment sweep for account ${loanDetail.accountId}`,
+            comments: `Loan repayment sweep for account ${effectiveLoanDetail.accountId}`,
             referenceNumber: reference,
             transactionDate: moment(transactionAt).format(DATE_FORMAT),
           },
           {
             userId: null,
             officeId: accountDetail.officeId,
-            tenantId: loanDetail.tenantId,
+            tenantId: effectiveLoanDetail.tenantId,
+            accountProducts: [
+              ...(loanProduct
+                ? [loanProduct as typeof AccountProducts.$inferSelect]
+                : []),
+              ...(repaymentProduct
+                ? [repaymentProduct as typeof AccountProducts.$inferSelect]
+                : []),
+            ],
+            accountDetails: [
+              ...(resolvedLoanDetail ? [resolvedLoanDetail] : []),
+              ...(repaymentSavingsDetails ? [repaymentSavingsDetails] : []),
+              ...(repaymentLoanDetails ? [repaymentLoanDetails] : []),
+            ],
           },
-          { dbTrnx: tx },
+          tx,
         );
 
         await tx.insert(Transactions).values({
           id: uuidv7(),
-          tenantId: loanDetail.tenantId,
+          tenantId: effectiveLoanDetail.tenantId,
           senderAccountId: repaymentAccount.id,
-          receiverAccountId: loanDetail.accountId,
+          receiverAccountId: effectiveLoanDetail.accountId,
           amount: BigInt(totalPrincipalCollected),
           fee: debitLoanCharge ? BigInt(totalChargeCollected) : BigInt('0'),
           category: TransactionCategory.Refund,
@@ -475,27 +538,27 @@ export class LoanProcessor extends BaseWorkerHost {
                   accountDetail.bookBalance,
                   totalPrincipalCollected,
                 ),
-              ), // we add here because loan bookBalance is negative
+              ), // we add here because loan bookBalance is negative...
               updatedAt: transactionAt,
             })
-            .where(eq(Accounts.id, loanDetail.accountId));
+            .where(eq(Accounts.id, effectiveLoanDetail.accountId));
         }
       }
 
       // update loan details outstanding balance & check for payoff completion...
       if (this.calc.isGreaterThan(totalPrincipalCollected, '0')) {
         const newOutstandingBalance = this.calc.subtract(
-          loanDetail.outstandingBalance,
+          effectiveLoanDetail.outstandingBalance,
           totalPrincipalCollected,
         );
 
-        // Check if principal is fully cleared
+        // check if principal is fully cleared...
         const isPrincipalCleared = this.calc.isLessThanOrEqual(
           newOutstandingBalance,
           '0',
         );
 
-        // check if any unpaid schedules remain with outstanding interest or charges
+        // check if any unpaid schedules remain with outstanding interest or charges...
         let isFullyPaidOff = isPrincipalCleared;
 
         if (isPrincipalCleared) {
@@ -538,7 +601,7 @@ export class LoanProcessor extends BaseWorkerHost {
           await tx
             .update(Accounts)
             .set({ status: AccountStatus.Closed, updatedAt: transactionAt })
-            .where(eq(Accounts.id, loanDetail.accountId));
+            .where(eq(Accounts.id, effectiveLoanDetail.accountId));
 
           this.logger.log(
             `[LOAN_PROCESSOR]: Loan account ${accountId} fully paid off! Marked as PaidOff and Closed.`,
@@ -553,7 +616,7 @@ export class LoanProcessor extends BaseWorkerHost {
    */
   private processWaterFallStrategy(
     payload: {
-      availableBalance: string;
+      availableBalance: bigint;
       schedule: Pick<
         typeof LoanSchedules.$inferSelect,
         | 'chargeAmount'
@@ -625,7 +688,7 @@ export class LoanProcessor extends BaseWorkerHost {
       ? totalUncollectedForSchedule
       : availableBalance;
 
-    let remainingToAllocate = recoveryAmount;
+    let remainingToAllocate = String(recoveryAmount);
     let principalCollected = '0';
     let chargeCollected = '0';
     let interestCollected = '0';

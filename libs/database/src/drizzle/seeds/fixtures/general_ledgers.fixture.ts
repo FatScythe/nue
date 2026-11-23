@@ -1,10 +1,25 @@
-import { DEFAULT_GL_DEPOSIT_CODE } from '@libs/database/drizzle/database.constant';
+import {
+  DEFAULT_GL_DEPOSIT_CODE,
+  DEFAULT_GL_DEPOSIT_FEE_CODE,
+  DEFAULT_GL_LOAN_DEPOSIT_CODE,
+  DEFAULT_GL_LOAN_FEE_CODE,
+  GL_UUID_CHARITY,
+  GL_UUID_INVESTMENT_CONTROL,
+  GL_UUID_INVESTMENT_PROFIT,
+  GL_UUID_LOAN_FEES,
+  GL_UUID_LOAN_INTEREST,
+  GL_UUID_LOAN_PORTFOLIO,
+  GL_UUID_LOAN_PROVISION,
+  GL_UUID_SAVINGS_CONTROL,
+  GL_UUID_SAVINGS_FEES,
+} from '@libs/database/drizzle/database.constant';
 import { GeneralLedgers } from '@libs/database/drizzle/schemas';
 
 import { GlCategory, GlNormalBalance } from '../../enums';
 
 export const LEDGERS_FIXTURE: Partial<typeof GeneralLedgers.$inferInsert>[] = [
   {
+    id: 'gl_uuid_asset_vault',
     allowDirectBooking: true,
     normalBalance: GlNormalBalance.Debit,
     category: GlCategory.Asset,
@@ -12,6 +27,7 @@ export const LEDGERS_FIXTURE: Partial<typeof GeneralLedgers.$inferInsert>[] = [
     name: 'Main Cash Vault',
   },
   {
+    id: GL_UUID_SAVINGS_CONTROL,
     allowDirectBooking: false,
     normalBalance: GlNormalBalance.Credit,
     category: GlCategory.Liability,
@@ -19,27 +35,31 @@ export const LEDGERS_FIXTURE: Partial<typeof GeneralLedgers.$inferInsert>[] = [
     name: 'Customer Savings Control Account',
   },
   {
-    code: '1010',
+    id: 'gl_uuid_liability_deposit',
+    code: DEFAULT_GL_DEPOSIT_CODE,
     name: 'Customer Deposit Liability',
     category: GlCategory.Liability,
     normalBalance: GlNormalBalance.Credit,
     allowDirectBooking: false,
   },
   {
+    id: GL_UUID_SAVINGS_FEES,
     allowDirectBooking: true,
     normalBalance: GlNormalBalance.Credit,
-    category: GlCategory.Liability,
-    code: DEFAULT_GL_DEPOSIT_CODE,
+    category: GlCategory.Income,
+    code: DEFAULT_GL_DEPOSIT_FEE_CODE,
     name: 'Customer Deposit Fee',
   },
   {
+    id: GL_UUID_LOAN_PORTFOLIO,
     allowDirectBooking: true,
     normalBalance: GlNormalBalance.Debit,
     category: GlCategory.Asset,
-    code: '2000',
+    code: DEFAULT_GL_LOAN_DEPOSIT_CODE,
     name: 'Loans Portfolio Control',
   },
   {
+    id: GL_UUID_LOAN_INTEREST,
     allowDirectBooking: false,
     normalBalance: GlNormalBalance.Credit,
     category: GlCategory.Income,
@@ -47,10 +67,43 @@ export const LEDGERS_FIXTURE: Partial<typeof GeneralLedgers.$inferInsert>[] = [
     name: 'Loan Interest Income',
   },
   {
+    id: GL_UUID_LOAN_FEES,
     allowDirectBooking: false,
     normalBalance: GlNormalBalance.Credit,
     category: GlCategory.Income,
-    code: '1950',
+    code: DEFAULT_GL_LOAN_FEE_CODE,
     name: 'Loan Fee Income',
+  },
+  {
+    id: GL_UUID_LOAN_PROVISION,
+    allowDirectBooking: true,
+    normalBalance: GlNormalBalance.Debit,
+    category: GlCategory.Expense,
+    code: '5000',
+    name: 'Loan Provision / Write-off Expense',
+  },
+  {
+    id: GL_UUID_INVESTMENT_CONTROL,
+    allowDirectBooking: false,
+    normalBalance: GlNormalBalance.Credit,
+    category: GlCategory.Liability,
+    code: '2100',
+    name: 'Investment / Mudarabah Control Account',
+  },
+  {
+    id: GL_UUID_INVESTMENT_PROFIT,
+    allowDirectBooking: false,
+    normalBalance: GlNormalBalance.Credit,
+    category: GlCategory.Income,
+    code: '1800',
+    name: 'Investment Profit Income',
+  },
+  {
+    id: GL_UUID_CHARITY,
+    allowDirectBooking: true,
+    normalBalance: GlNormalBalance.Credit,
+    category: GlCategory.Liability,
+    code: '2900',
+    name: 'Charity / Penalty Clearing Account (Sharia)',
   },
 ];
