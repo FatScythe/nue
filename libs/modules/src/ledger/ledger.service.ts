@@ -1,4 +1,4 @@
-import { HttpStatus, Inject, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable } from '@nestjs/common';
 
 import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
@@ -8,7 +8,7 @@ import { uuidv7 } from 'uuidv7';
 import {
   AccountProducts,
   Accounts,
-  DATABASE_CONNECTION,
+  DbClient,
   DBTransaction,
   GeneralLedgers,
   JournalEntries,
@@ -37,8 +37,6 @@ export class GLedgerService {
   private readonly DP = 2;
 
   constructor(
-    @Inject(DATABASE_CONNECTION)
-    private readonly db: NodePgDatabase<typeof schema>,
     private readonly calc: Calculator,
     private readonly gAccountService: GAccountService,
   ) {}
@@ -71,7 +69,7 @@ export class GLedgerService {
   async postMultiLegTransfer(
     payload: TransferPayload,
     context: {
-      userId: string | null;
+      userId: string;
       officeId: number;
       tenantId: number;
       accountProducts?: (typeof AccountProducts.$inferSelect)[];
@@ -79,7 +77,7 @@ export class GLedgerService {
         typeof LoanDetails.$inferSelect | typeof SavingsDetails.$inferSelect
       >;
     },
-    db: DBTransaction | NodePgDatabase<typeof schema>,
+    db: DbClient,
   ) {
     const buildError = (
       code: string,
@@ -923,6 +921,7 @@ export class GLedgerService {
                 narration: payload.comments,
                 officeId,
                 createdBy: userId,
+                approvedBy: userId,
                 createdAt: transactionAt,
                 updatedAt: transactionAt,
               });
@@ -951,6 +950,7 @@ export class GLedgerService {
               narration: payload.comments,
               officeId,
               createdBy: userId,
+              approvedBy: userId,
               createdAt: transactionAt,
               updatedAt: transactionAt,
             });
