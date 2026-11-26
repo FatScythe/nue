@@ -11,7 +11,11 @@ import {
   varchar,
 } from 'drizzle-orm/pg-core';
 
-import { GlCategory, GlNormalBalance } from '@libs/database/drizzle/enums';
+import {
+  GlCategory,
+  GlNormalBalance,
+  GlStatus,
+} from '@libs/database/drizzle/enums';
 
 import { Businesses } from './business';
 import { Users } from './user';
@@ -19,6 +23,11 @@ import { Users } from './user';
 export const glCategoryEnum = pgEnum(
   'gl_category',
   Object.values(GlCategory) as [string, ...string[]],
+);
+
+export const glStatusEnum = pgEnum(
+  'gl_status',
+  Object.values(GlStatus) as [string, ...string[]],
 );
 
 export const normalBalanceEnum = pgEnum(
@@ -37,6 +46,7 @@ export const GeneralLedgers = pgTable(
     code: text('code').notNull(), // e.g., "1010" for "Cash"
     name: text('name').notNull(),
     category: glCategoryEnum('category').$type<GlCategory>().notNull(),
+    status: glStatusEnum('status').$type<GlStatus>().default(GlStatus.Active),
     normalBalance: normalBalanceEnum('normal_balance').notNull(),
 
     // self-referencing FK for account hierarchy (e.g., Sub-GL -> Parent GL)

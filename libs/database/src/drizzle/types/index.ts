@@ -13,30 +13,35 @@ export type RolePermissions = {
     create: boolean;
     edit: boolean;
     deactivate: boolean;
+    approve: boolean;
   };
   [Resources.Product]: {
     view: boolean;
     create: boolean;
     edit: boolean;
     deactivate: boolean;
+    approve: boolean;
   };
   [Resources.Account]: {
     view: boolean;
     create: boolean;
     edit: boolean;
     deactivate: boolean;
+    approve: boolean;
   };
   [Resources.Transaction]: {
     view: boolean;
     create: boolean;
     edit: boolean;
     deactivate: boolean;
+    approve: boolean;
   };
   [Resources.Lien]: {
     view: boolean;
     create: boolean;
     edit: boolean;
     deactivate: boolean;
+    approve: boolean;
   };
   [Resources.Loan]: {
     view: boolean;
@@ -52,6 +57,7 @@ export type RolePermissions = {
     create: boolean;
     edit: boolean;
     deactivate: boolean;
+    approve: boolean;
   };
   [Resources.Office]: {
     view: boolean;
@@ -63,24 +69,28 @@ export type RolePermissions = {
     create: boolean;
     edit: boolean;
     deactivate: boolean;
+    approve: boolean;
   };
   [Resources.Role]: {
     view: boolean;
     create: boolean;
     edit: boolean;
     deactivate: boolean;
+    approve: boolean;
   };
   [Resources.Api]: {
     view: boolean;
     create: boolean;
     deactivate: boolean;
     edit: boolean;
+    approve: boolean;
   };
   [Resources.Configuration]: {
     view: boolean;
     create: boolean;
     deactivate: boolean;
     edit: boolean;
+    approve: boolean;
   };
 };
 

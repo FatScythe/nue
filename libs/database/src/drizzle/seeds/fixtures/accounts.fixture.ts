@@ -33,7 +33,7 @@ if (!maleCustomer || !femaleCustomer || !businessCustomer) {
 
 export const ACCOUNTS_FIXTURE: Omit<
   typeof Accounts.$inferInsert,
-  'officeId' | 'tenantId' | 'controlGlAccountId'
+  'officeId' | 'tenantId' | 'controlGlAccountId' | 'createdBy'
 >[] = [
   {
     id: DEFAULT_MALE_ACCOUNT_ID,

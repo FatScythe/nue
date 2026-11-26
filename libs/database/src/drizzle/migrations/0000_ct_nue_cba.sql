@@ -1,12 +1,13 @@
 CREATE TYPE "public"."product_status" AS ENUM('pending_approval', 'rejected', 'draft', 'active', 'inactive', 'deprecated');--> statement-breakpoint
 CREATE TYPE "public"."sharia_contract_type" AS ENUM('murabaha', 'ijarah', 'mudarabah', 'musharakah', 'qard_hasan', 'wakalah', 'istisna');--> statement-breakpoint
 CREATE TYPE "public"."tenor_unit" AS ENUM('days', 'weeks', 'months', 'years');--> statement-breakpoint
-CREATE TYPE "public"."account_status" AS ENUM('pending_approval', 'rejected', 'active', 'suspended', 'frozen', 'closed');--> statement-breakpoint
+CREATE TYPE "public"."account_status" AS ENUM('pending_approval', 'rejected', 'pending', 'active', 'suspended', 'frozen', 'closed');--> statement-breakpoint
 CREATE TYPE "public"."customer_gender" AS ENUM('male', 'female', 'n/a');--> statement-breakpoint
 CREATE TYPE "public"."customer_status" AS ENUM('pending_approval', 'rejected', 'pending_verification', 'under_review', 'active', 'suspended', 'frozen', 'deactivated');--> statement-breakpoint
 CREATE TYPE "public"."customer_tier" AS ENUM('0', '1', '2', '3');--> statement-breakpoint
 CREATE TYPE "public"."customer_type" AS ENUM('individual', 'corporate');--> statement-breakpoint
 CREATE TYPE "public"."gl_category" AS ENUM('asset', 'liability', 'equity', 'income', 'expense');--> statement-breakpoint
+CREATE TYPE "public"."gl_status" AS ENUM('active', 'inactive', 'pending_approval', 'rejected');--> statement-breakpoint
 CREATE TYPE "public"."normal_balance" AS ENUM('debit', 'credit');--> statement-breakpoint
 CREATE TYPE "public"."journal_entry_status" AS ENUM('posted', 'pending', 'reversed');--> statement-breakpoint
 CREATE TYPE "public"."lien_status" AS ENUM('active', 'released', 'voided', 'pending_approval', 'rejected');--> statement-breakpoint
@@ -151,6 +152,7 @@ CREATE TABLE "general_ledgers" (
 	"code" text NOT NULL,
 	"name" text NOT NULL,
 	"category" "gl_category" NOT NULL,
+	"status" "gl_status" DEFAULT 'active',
 	"normal_balance" "normal_balance" NOT NULL,
 	"parent_id" varchar(36),
 	"allow_direct_booking" boolean DEFAULT true NOT NULL,
@@ -279,7 +281,7 @@ CREATE TABLE "roles" (
 	"id" varchar(36) PRIMARY KEY NOT NULL,
 	"tenant_id" integer,
 	"name" text NOT NULL,
-	"permissions" jsonb DEFAULT '{"customer":{"view":false,"create":false,"edit":false,"deactivate":false},"product":{"view":false,"create":false,"edit":false,"deactivate":false},"account":{"view":false,"create":false,"edit":false,"deactivate":false},"transaction":{"view":false,"create":false,"edit":false,"deactivate":false},"lien":{"view":false,"create":false,"edit":false,"deactivate":false},"loan":{"view":false,"create":false,"edit":false,"deactivate":false,"disburse":false,"repay":false,"approve":false},"ledger":{"view":false,"create":false,"edit":false,"deactivate":false},"office":{"view":false,"create":false,"edit":false},"team":{"view":false,"create":false,"edit":false,"deactivate":false},"role":{"view":false,"create":false,"edit":false,"deactivate":false},"api":{"view":false,"create":false,"deactivate":false,"edit":false},"configuration":{"view":false,"create":false,"deactivate":false,"edit":false}}'::jsonb NOT NULL,
+	"permissions" jsonb DEFAULT '{"customer":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"product":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"account":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"transaction":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"lien":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"loan":{"view":false,"create":false,"edit":false,"deactivate":false,"disburse":false,"repay":false,"approve":false},"ledger":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"office":{"view":false,"create":false,"edit":false},"team":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"role":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"api":{"view":false,"create":false,"deactivate":false,"edit":false,"approve":false},"configuration":{"view":false,"create":false,"deactivate":false,"edit":false,"approve":false}}'::jsonb NOT NULL,
 	"status" "role_status" NOT NULL,
 	"created_by" varchar(36) NOT NULL,
 	"approved_by" varchar(36),

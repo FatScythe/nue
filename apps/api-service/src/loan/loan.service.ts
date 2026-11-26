@@ -15,6 +15,7 @@ import {
   ChargeTime,
   DATABASE_CONNECTION,
   GeneralLedgers,
+  GlStatus,
   InterestRateType,
   LoanDetails,
   LoanRepaymentFrequency,
@@ -861,7 +862,11 @@ export class LoanService {
 
     if (glCodesToFetch.length > 0) {
       const glAccounts = await this.db
-        .select({ id: GeneralLedgers.id, code: GeneralLedgers.code })
+        .select({
+          id: GeneralLedgers.id,
+          code: GeneralLedgers.code,
+          status: GeneralLedgers.status,
+        })
         .from(GeneralLedgers)
         .where(
           and(
@@ -873,7 +878,7 @@ export class LoanService {
 
       if (dto.incomeGlCode) {
         const found = glAccounts.find((acc) => acc.code === dto.incomeGlCode);
-        if (!found) {
+        if (!found || found.status !== GlStatus.Active) {
           throw new ApiException(
             ApiErrorCode.BadRequest,
             'invalid income gl code',
@@ -887,7 +892,7 @@ export class LoanService {
 
       if (dto.feeGlCode) {
         const found = glAccounts.find((acc) => acc.code === dto.feeGlCode);
-        if (!found) {
+        if (!found || found.status !== GlStatus.Active) {
           throw new ApiException(
             ApiErrorCode.BadRequest,
             'invalid fee gl code',

@@ -16,6 +16,7 @@ import {
   CustomerType,
   GeneralLedgerRepository,
   GeneralLedgers,
+  GlStatus,
 } from '@libs/database';
 import { DATABASE_CONNECTION } from '@libs/database/drizzle/drizzle.provider';
 import * as schema from '@libs/database/drizzle/schemas';
@@ -203,20 +204,32 @@ export class CustomerService {
             selectFn: (glTable) => ({
               id: glTable.id,
               code: glTable.code,
+              status: glTable.status,
             }),
           });
 
           cashGlId = glAccount?.id || null;
+
+          if (glAccount && glAccount.status !== GlStatus.Active)
+            throw new ApiException(
+              ApiErrorCode.BadRequest,
+              'inactive opening balance gl',
+              {
+                error_code: 'CC0008',
+              },
+            );
         }
 
-        if (openingBalanceGlCode && !cashGlId)
-          throw new ApiException(
-            ApiErrorCode.BadRequest,
-            'invalid fee gl code',
-            {
-              error_code: 'CC0008',
-            },
-          );
+        if (openingBalanceGlCode) {
+          if (!cashGlId)
+            throw new ApiException(
+              ApiErrorCode.BadRequest,
+              'invalid opening balance gl code',
+              {
+                error_code: 'CC0009',
+              },
+            );
+        }
 
         const effectiveAccountName =
           customer.type === CustomerType.Individual
@@ -261,7 +274,7 @@ export class CustomerService {
       throw new ApiException(
         ApiErrorCode.InternalServerError,
         'unable to create customer',
-        { error_code: 'CC0009' },
+        { error_code: 'CC0010' },
         HttpStatus.INTERNAL_SERVER_ERROR,
       );
 

@@ -21,7 +21,7 @@ import { Currency } from '../../schemas';
 import { AccountProducts } from '../../schemas/account_product';
 
 export const ACCOUNT_PRODUCTS_FIXTURES: Array<
-  Omit<typeof AccountProducts.$inferInsert, 'tenantId'>
+  Omit<typeof AccountProducts.$inferInsert, 'tenantId' | 'createdBy'>
 > = [
   {
     id: DEFAULT_ACC_PRODUCT_SAVINGS_ID,

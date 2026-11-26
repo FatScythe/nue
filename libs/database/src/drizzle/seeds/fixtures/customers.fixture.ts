@@ -13,7 +13,7 @@ import { Customers } from '@libs/database/drizzle/schemas';
 
 export const CUSTOMERS_FIXTURE: Omit<
   typeof Customers.$inferInsert,
-  'officeId' | 'tenantId'
+  'officeId' | 'tenantId' | 'createdBy'
 >[] = [
   {
     id: DEFAULT_MALE_CUSTOMER_ID,

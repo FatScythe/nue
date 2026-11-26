@@ -1,16 +1,14 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 
 import { plainToInstance } from 'class-transformer';
 import { and, eq } from 'drizzle-orm';
-import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { uuidv7 } from 'uuidv7';
 
 import {
-  DATABASE_CONNECTION,
   GeneralLedgerRepository,
   GeneralLedgers,
+  GlStatus,
 } from '@libs/database';
-import * as schema from '@libs/database/drizzle/schemas';
 import { CoreReqUser, getDefaultNormalBalance } from '@libs/common';
 
 import { ApiErrorCode } from '../common/enums';
@@ -19,11 +17,7 @@ import { CreateGlAccountDto, CreateGlAccountRespDto } from './dto';
 
 @Injectable()
 export class AccountingService {
-  constructor(
-    @Inject(DATABASE_CONNECTION)
-    private readonly db: NodePgDatabase<typeof schema>,
-    private readonly generalLedgerRepo: GeneralLedgerRepository,
-  ) {}
+  constructor(private readonly generalLedgerRepo: GeneralLedgerRepository) {}
 
   async createGlAccount(dto: CreateGlAccountDto, user: CoreReqUser) {
     const { tenantId, id: userId } = user;
@@ -79,6 +73,7 @@ export class AccountingService {
       tenantId: tenantId!,
       code: dto.code,
       name: dto.name,
+      status: GlStatus.Active,
       category: dto.category,
       normalBalance,
       parentId: parentGlId || null,

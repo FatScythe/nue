@@ -11,6 +11,7 @@ import {
   DbClient,
   DBTransaction,
   GeneralLedgers,
+  GlStatus,
   JournalEntries,
   JournalEntryLines,
   JournalEntryStatus,
@@ -622,6 +623,7 @@ export class GLedgerService {
                   id: GeneralLedgers.id,
                   code: GeneralLedgers.code,
                   name: GeneralLedgers.name,
+                  status: GeneralLedgers.status,
                   allowDirectBooking: GeneralLedgers.allowDirectBooking,
                 })
                 .from(GeneralLedgers)
@@ -638,6 +640,8 @@ export class GLedgerService {
         // map each requested GL ref (by id or code) to its GL row...
         const refToGl = new Map<string, (typeof fetchedGls)[number]>();
         const missingGlLabels: string[] = [];
+        const inactiveGlLabels: string[] = [];
+        const indirectBookingGlLabels: string[] = [];
 
         for (const [key, ref] of allGlRefs.entries()) {
           const matched =
@@ -647,6 +651,10 @@ export class GLedgerService {
 
           if (!matched) {
             missingGlLabels.push(ref.value);
+          } else if (matched.status !== GlStatus.Active) {
+            inactiveGlLabels.push(ref.value);
+          } else if (!matched.allowDirectBooking) {
+            indirectBookingGlLabels.push(ref.value);
           } else {
             refToGl.set(key, matched);
           }
@@ -658,8 +666,32 @@ export class GLedgerService {
             `invalid GL account identifier(s): ${missingGlLabels.slice(0, 5).join(', ')}`,
             HttpStatus.NOT_FOUND,
             {
-              missingGlAccountIds: missingGlLabels,
+              glAccountIds: missingGlLabels,
               foundCount: fetchedGls.length,
+            },
+          );
+        }
+
+        if (inactiveGlLabels.length > 0) {
+          throw buildError(
+            'GL_ACCOUNT_INACTIVE',
+            `inactive GL account identifier(s): ${missingGlLabels.slice(0, 5).join(', ')}`,
+            HttpStatus.BAD_REQUEST,
+            {
+              glAccountIds: inactiveGlLabels,
+              activeGlCount: fetchedGls.length,
+            },
+          );
+        }
+
+        if (indirectBookingGlLabels.length > 0) {
+          throw buildError(
+            'GL_ACCOUNT_DIRECT_BOOKING_NOT_ALLOWED',
+            `direct booking not allowed for GL account identifier(s): ${missingGlLabels.slice(0, 5).join(', ')}`,
+            HttpStatus.BAD_REQUEST,
+            {
+              glAccountIds: indirectBookingGlLabels,
+              activeGlCount: fetchedGls.length,
             },
           );
         }

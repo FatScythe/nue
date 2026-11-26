@@ -10,6 +10,7 @@ import {
   DATABASE_CONNECTION,
   GeneralLedgerRepository,
   GeneralLedgers,
+  GlStatus,
   LoanDetails,
   SavingsDetails,
   TransactionRepository,
@@ -193,6 +194,7 @@ export class TransactionService {
         id: gl.id,
         code: gl.code,
         name: gl.name,
+        status: gl.status,
         allowDirectBooking: gl.allowDirectBooking,
       }),
     });
@@ -211,6 +213,11 @@ export class TransactionService {
         'direct booking not allowed for target gl',
         { error_code: 'TAG002' },
       );
+    }
+    if (targetGl.status !== GlStatus.Active) {
+      throw new ApiException(ApiErrorCode.BadRequest, 'inactive target gl', {
+        error_code: 'TAG003',
+      });
     }
 
     // retrieve customer account...
@@ -235,7 +242,7 @@ export class TransactionService {
 
     if (!account) {
       throw new ApiException(ApiErrorCode.InvalidAccount, 'account not found', {
-        error_code: 'TAG003',
+        error_code: 'TAG004',
       });
     }
 

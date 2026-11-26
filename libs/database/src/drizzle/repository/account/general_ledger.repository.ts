@@ -11,6 +11,8 @@ import { GeneralLedgers } from '@libs/database/drizzle/schemas';
 import { DBTransaction } from '@libs/database/drizzle/types';
 import { CoreException } from '@libs/common';
 
+import { GlStatus } from '../../enums';
+
 @Injectable()
 export class GeneralLedgerRepository extends BaseRepository<
   typeof GeneralLedgers
@@ -93,6 +95,7 @@ export class GeneralLedgerRepository extends BaseRepository<
     return {
       ...data,
       id: data.id || uuidv7(),
+      status: data.status || GlStatus.Active,
       name: name.trim(),
       code: code.trim(),
     };

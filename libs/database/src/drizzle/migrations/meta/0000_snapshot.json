@@ -1,5 +1,5 @@
 {
-  "id": "20086e91-8df0-4278-b69a-8e9284cd748e",
+  "id": "e1e814ba-7a8a-4577-8b53-834ac27ac132",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -1199,6 +1199,14 @@
           "typeSchema": "public",
           "primaryKey": false,
           "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "gl_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false,
+          "default": "'active'"
         },
         "normal_balance": {
           "name": "normal_balance",
@@ -2574,7 +2582,7 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true,
-          "default": "'{\"customer\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false},\"product\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false},\"account\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false},\"transaction\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false},\"lien\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false},\"loan\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"disburse\":false,\"repay\":false,\"approve\":false},\"ledger\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false},\"office\":{\"view\":false,\"create\":false,\"edit\":false},\"team\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false},\"role\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false},\"api\":{\"view\":false,\"create\":false,\"deactivate\":false,\"edit\":false},\"configuration\":{\"view\":false,\"create\":false,\"deactivate\":false,\"edit\":false}}'::jsonb"
+          "default": "'{\"customer\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"product\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"account\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"transaction\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"lien\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"loan\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"disburse\":false,\"repay\":false,\"approve\":false},\"ledger\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"office\":{\"view\":false,\"create\":false,\"edit\":false},\"team\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"role\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"api\":{\"view\":false,\"create\":false,\"deactivate\":false,\"edit\":false,\"approve\":false},\"configuration\":{\"view\":false,\"create\":false,\"deactivate\":false,\"edit\":false,\"approve\":false}}'::jsonb"
         },
         "status": {
           "name": "status",
@@ -3405,6 +3413,7 @@
       "values": [
         "pending_approval",
         "rejected",
+        "pending",
         "active",
         "suspended",
         "frozen",
@@ -3461,6 +3470,16 @@
         "equity",
         "income",
         "expense"
+      ]
+    },
+    "public.gl_status": {
+      "name": "gl_status",
+      "schema": "public",
+      "values": [
+        "active",
+        "inactive",
+        "pending_approval",
+        "rejected"
       ]
     },
     "public.normal_balance": {

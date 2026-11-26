@@ -20,6 +20,7 @@ import {
   DATABASE_CONNECTION,
   DBTransaction,
   GeneralLedgerRepository,
+  GlStatus,
   LoanRepaymentFrequency,
   LoanStatus,
   MoratoriumType,
@@ -162,7 +163,7 @@ export class AccountService {
           eq(GeneralLedgers.tenantId, tenantId!),
           isNull(GeneralLedgers.deletedAt),
         ),
-        selectFn: (gl) => ({ id: gl.id }),
+        selectFn: (gl) => ({ id: gl.id, status: gl.status }),
       });
 
       if (!defaultCashGl) {
@@ -170,6 +171,14 @@ export class AccountService {
           ApiErrorCode.BadRequest,
           'default cash vault GL account not found for opening balance funding',
           { error_code: 'CSA005' },
+        );
+      }
+
+      if (defaultCashGl.status !== GlStatus.Active) {
+        throw new ApiException(
+          ApiErrorCode.BadRequest,
+          'inactive default cash gl',
+          { error_code: 'CSA006' },
         );
       }
 
