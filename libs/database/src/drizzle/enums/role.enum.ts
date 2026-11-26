@@ -16,6 +16,8 @@ export enum Resources {
 }
 
 export enum RoleStatus {
+  PendingApproval = 'pending_approval', // maker makes a request for checker...
+  Rejected = 'rejected', // checker rejects maker request...
   Active = 'active',
   Inactive = 'inactive',
 }

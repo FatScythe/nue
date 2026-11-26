@@ -42,7 +42,13 @@ export const Liens = pgTable(
 
     createdBy: varchar('created_by', { length: 36 })
       .references(() => Users.id, { onDelete: 'restrict' })
-      .notNull(),
+      .notNull(), // id of the user or api
+    approvedBy: varchar('approved_by', { length: 36 }).references(
+      () => Users.id,
+      {
+        onDelete: 'restrict',
+      },
+    ), // id of the user or api
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()

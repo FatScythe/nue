@@ -36,12 +36,11 @@ export const Roles = pgTable(
       .notNull()
       .default(DEFAULT_PERMISSION),
     status: roleStatusEnum('status').$type<RoleStatus>().notNull(),
-    createdBy: varchar('created_by', { length: 36 }).references(
-      (): AnyPgColumn => Users.id,
-      {
+    createdBy: varchar('created_by', { length: 36 })
+      .references((): AnyPgColumn => Users.id, {
         onDelete: 'restrict',
-      },
-    ),
+      })
+      .notNull(),
     approvedBy: varchar('approved_by', { length: 36 }).references(
       (): AnyPgColumn => Users.id,
       {

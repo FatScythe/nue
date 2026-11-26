@@ -47,7 +47,7 @@ export const Accounts = pgTable(
     status: accountStatusEnum('status')
       .$type<AccountStatus>()
       .notNull()
-      .default(AccountStatus.Pending),
+      .default(AccountStatus.PendingApproval),
     accountNumber: text('account_number').unique().notNull(),
     accountName: text('account_name').notNull(),
 
@@ -71,12 +71,11 @@ export const Accounts = pgTable(
     lienAmount: bigint('lien_amount', { mode: 'bigint' })
       .notNull()
       .default(sql`0`),
-    createdBy: varchar('created_by', { length: 36 }).references(
-      () => Users.id,
-      {
+    createdBy: varchar('created_by', { length: 36 })
+      .references(() => Users.id, {
         onDelete: 'restrict',
-      },
-    ), // id of the user or api
+      })
+      .notNull(), // id of the user or api
     approvedBy: varchar('approved_by', { length: 36 }).references(
       () => Users.id,
       {

@@ -57,7 +57,7 @@ export const Customers = pgTable(
     status: customerStatusEnum('status')
       .$type<CustomerStatus>()
       .notNull()
-      .default(CustomerStatus.PendingVerification),
+      .default(CustomerStatus.PendingApproval),
     tier: customerTierEnum('tier')
       .$type<CustomerTier>()
       .notNull()
@@ -88,9 +88,14 @@ export const Customers = pgTable(
         }[]
       >()
       .default([]),
-    createdBy: varchar('created_by', { length: 36 }).references(
+    createdBy: varchar('created_by', { length: 36 })
+      .references(() => Users.id, { onDelete: 'restrict' })
+      .notNull(), // id of the user or api
+    approvedBy: varchar('approved_by', { length: 36 }).references(
       () => Users.id,
-      { onDelete: 'restrict' },
+      {
+        onDelete: 'restrict',
+      },
     ), // id of the user or api
     metadata: jsonb('metadata')
       .$type<CustomerLoopEntries>()

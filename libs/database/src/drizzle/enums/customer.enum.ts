@@ -10,13 +10,14 @@ export enum CustomerGender {
 }
 
 export enum CustomerStatus {
+  PendingApproval = 'pending_approval', // maker makes a request for checker...
+  Rejected = 'rejected', // checker rejects maker request or KYC/Onboarding was rejected...
   PendingVerification = 'pending_verification', // customer has signed up but hasn't uploaded docs or passed checks...
   UnderReview = 'under_review', // documents uploaded, waiting for back-office/worker-service review
   Active = 'active', // fully verified and can perform transactions
   Suspended = 'suspended', // temporarily blocked (e.g., suspected fraud or expired ID)
   Frozen = 'frozen', // legally blocked (cannot move any money, often by court order or AML)
   Deactivated = 'deactivated', // customer or Bank closed the relationship
-  Rejected = 'rejected', // KYC/Onboarding was rejected
 }
 
 export enum CustomerTier {

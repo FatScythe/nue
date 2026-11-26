@@ -4,12 +4,13 @@ import { CUSTOMERS_FIXTURE } from '../fixtures/customers.fixture';
 
 export async function seedCustomers(
   tx: any,
-  payload: { tenantId: number; officeId: number },
+  payload: { tenantId: number; officeId: number; userId: string },
 ) {
   const records = CUSTOMERS_FIXTURE.map((customer) => ({
     ...customer,
     tenantId: payload.tenantId,
     officeId: payload.officeId,
+    createdBy: payload.userId,
   }));
 
   const insertedCustomers = await tx

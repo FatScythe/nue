@@ -14,7 +14,8 @@ export enum TransactionStatus {
   Pending = 'pending',
   Processing = 'processing',
   Reversed = 'reversed',
-  PendingApproval = 'pending_approval',
+  PendingApproval = 'pending_approval', // maker makes a request for checker...
+  Rejected = 'rejected', // checker rejects maker request...
 }
 
 /**

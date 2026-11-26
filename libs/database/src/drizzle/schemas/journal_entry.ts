@@ -38,12 +38,11 @@ export const JournalEntries = pgTable(
       .$type<JournalEntryStatus>()
       .default(JournalEntryStatus.Posted)
       .notNull(),
-    createdBy: varchar('created_by', { length: 36 }).references(
-      () => Users.id,
-      {
+    createdBy: varchar('created_by', { length: 36 })
+      .references(() => Users.id, {
         onDelete: 'restrict',
-      },
-    ),
+      })
+      .notNull(),
     approvedBy: varchar('approved_by', { length: 36 }).references(
       () => Users.id,
       { onDelete: 'restrict' },

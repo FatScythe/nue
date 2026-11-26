@@ -47,10 +47,9 @@ export const GeneralLedgers = pgTable(
 
     allowDirectBooking: boolean('allow_direct_booking').default(true).notNull(),
 
-    createdBy: varchar('created_by', { length: 36 }).references(
-      () => Users.id,
-      { onDelete: 'restrict' },
-    ), // id of the user or api...
+    createdBy: varchar('created_by', { length: 36 })
+      .references(() => Users.id, { onDelete: 'restrict' })
+      .notNull(), // id of the user or api...
     approvedBy: varchar('approved_by', { length: 36 }).references(
       () => Users.id,
       { onDelete: 'restrict' },

@@ -8,6 +8,7 @@ export async function seedAccounts(
     tenantId: number;
     officeId: number;
     controlGlAccountId: string;
+    userId: string;
   },
 ) {
   const records = ACCOUNTS_FIXTURE.map((account) => ({
@@ -15,6 +16,8 @@ export async function seedAccounts(
     tenantId: payload.tenantId,
     officeId: payload.officeId,
     controlGlAccountId: payload.controlGlAccountId,
+    createdBy: payload.userId,
+    approvedBy: payload.userId,
   }));
 
   const insertedAccounts = await tx

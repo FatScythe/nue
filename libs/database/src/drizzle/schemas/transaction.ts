@@ -68,12 +68,11 @@ export const Transactions = pgTable(
     reference: text('reference').notNull(), // handled via tenant unique index...
     narration: text('narration'),
     metadata: jsonb('metadata').default({}).notNull(),
-    createdBy: varchar('created_by', { length: 36 }).references(
-      () => Users.id,
-      {
+    createdBy: varchar('created_by', { length: 36 })
+      .references(() => Users.id, {
         onDelete: 'restrict',
-      },
-    ), // id of the user or api...
+      })
+      .notNull(), // id of the user or api...
     approvedBy: varchar('approved_by', { length: 36 }).references(
       () => Users.id,
       {
