@@ -48,12 +48,14 @@ async function runSeeds() {
       );
 
       // Step 4: Business Users (Requires business.id, sysAdmin.id, coreRole.id)
-      await runSeedTask('Business Users (Human & API)', () =>
-        seedBusinessUsers(tx, {
-          businessId: business.id,
-          sysAdminId: sysAdmin.id,
-          roleId: coreRole.id,
-        }),
+      const { humanUser } = await runSeedTask(
+        'Business Users (Human & API)',
+        () =>
+          seedBusinessUsers(tx, {
+            businessId: business.id,
+            sysAdminId: sysAdmin.id,
+            roleId: coreRole.id,
+          }),
       );
 
       // Step 5: General Ledgers (Requires business.id, sysAdmin.id)
@@ -76,6 +78,7 @@ async function runSeeds() {
         seedCustomers(tx, {
           tenantId: business.id,
           officeId: office.id,
+          userId: humanUser.id,
         }),
       );
 
@@ -84,6 +87,7 @@ async function runSeeds() {
         seedAccountProducts(tx, {
           tenantId: business.id,
           genLedger,
+          userId: humanUser.id,
         }),
       );
 
@@ -95,6 +99,7 @@ async function runSeeds() {
           controlGlAccountId: genLedger.find(
             (i) => i.code === DEFAULT_GL_DEPOSIT_CODE,
           )?.id,
+          userId: humanUser.id,
         }),
       );
     });

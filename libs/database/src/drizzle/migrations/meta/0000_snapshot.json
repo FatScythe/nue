@@ -1,5 +1,5 @@
 {
-  "id": "917ff01f-5f79-4a09-a44d-57d59157d5af",
+  "id": "20086e91-8df0-4278-b69a-8e9284cd748e",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -51,7 +51,7 @@
           "typeSchema": "public",
           "primaryKey": false,
           "notNull": true,
-          "default": "'draft'"
+          "default": "'pending_approval'"
         },
         "overridable_fields": {
           "name": "overridable_fields",
@@ -284,6 +284,24 @@
           "notNull": true,
           "default": "'{}'::jsonb"
         },
+        "created_by": {
+          "name": "created_by",
+          "type": "varchar(36)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "approved_by": {
+          "name": "approved_by",
+          "type": "varchar(36)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -394,6 +412,32 @@
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
+        },
+        "account_products_created_by_users_id_fk": {
+          "name": "account_products_created_by_users_id_fk",
+          "tableFrom": "account_products",
+          "tableTo": "users",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "account_products_approved_by_users_id_fk": {
+          "name": "account_products_approved_by_users_id_fk",
+          "tableFrom": "account_products",
+          "tableTo": "users",
+          "columnsFrom": [
+            "approved_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -452,7 +496,7 @@
           "typeSchema": "public",
           "primaryKey": false,
           "notNull": true,
-          "default": "'pending'"
+          "default": "'pending_approval'"
         },
         "account_number": {
           "name": "account_number",
@@ -518,7 +562,7 @@
           "name": "created_by",
           "type": "varchar(36)",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "approved_by": {
           "name": "approved_by",
@@ -831,7 +875,7 @@
           "typeSchema": "public",
           "primaryKey": false,
           "notNull": true,
-          "default": "'pending_verification'"
+          "default": "'pending_approval'"
         },
         "tier": {
           "name": "tier",
@@ -937,6 +981,12 @@
         },
         "created_by": {
           "name": "created_by",
+          "type": "varchar(36)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "approved_by": {
+          "name": "approved_by",
           "type": "varchar(36)",
           "primaryKey": false,
           "notNull": false
@@ -1094,6 +1144,19 @@
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
+        },
+        "customers_approved_by_users_id_fk": {
+          "name": "customers_approved_by_users_id_fk",
+          "tableFrom": "customers",
+          "tableTo": "users",
+          "columnsFrom": [
+            "approved_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1161,7 +1224,7 @@
           "name": "created_by",
           "type": "varchar(36)",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "approved_by": {
           "name": "approved_by",
@@ -1346,7 +1409,7 @@
           "name": "created_by",
           "type": "varchar(36)",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "approved_by": {
           "name": "approved_by",
@@ -1686,6 +1749,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "approved_by": {
+          "name": "approved_by",
+          "type": "varchar(36)",
+          "primaryKey": false,
+          "notNull": false
+        },
         "deleted_at": {
           "name": "deleted_at",
           "type": "timestamp with time zone",
@@ -1805,6 +1874,19 @@
           "tableTo": "users",
           "columnsFrom": [
             "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "liens_approved_by_users_id_fk": {
+          "name": "liens_approved_by_users_id_fk",
+          "tableFrom": "liens",
+          "tableTo": "users",
+          "columnsFrom": [
+            "approved_by"
           ],
           "columnsTo": [
             "id"
@@ -2505,7 +2587,7 @@
           "name": "created_by",
           "type": "varchar(36)",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "approved_by": {
           "name": "approved_by",
@@ -2825,7 +2907,7 @@
           "name": "created_by",
           "type": "varchar(36)",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "approved_by": {
           "name": "approved_by",
@@ -3286,6 +3368,8 @@
       "name": "product_status",
       "schema": "public",
       "values": [
+        "pending_approval",
+        "rejected",
         "draft",
         "active",
         "inactive",
@@ -3319,12 +3403,12 @@
       "name": "account_status",
       "schema": "public",
       "values": [
-        "pending",
+        "pending_approval",
+        "rejected",
         "active",
         "suspended",
         "frozen",
-        "closed",
-        "rejected"
+        "closed"
       ]
     },
     "public.customer_gender": {
@@ -3340,13 +3424,14 @@
       "name": "customer_status",
       "schema": "public",
       "values": [
+        "pending_approval",
+        "rejected",
         "pending_verification",
         "under_review",
         "active",
         "suspended",
         "frozen",
-        "deactivated",
-        "rejected"
+        "deactivated"
       ]
     },
     "public.customer_tier": {
@@ -3402,7 +3487,8 @@
         "active",
         "released",
         "voided",
-        "pending_approval"
+        "pending_approval",
+        "rejected"
       ]
     },
     "public.loan_status": {
@@ -3436,6 +3522,8 @@
       "name": "role_status",
       "schema": "public",
       "values": [
+        "pending_approval",
+        "rejected",
         "active",
         "inactive"
       ]
@@ -3462,7 +3550,8 @@
         "pending",
         "processing",
         "reversed",
-        "pending_approval"
+        "pending_approval",
+        "rejected"
       ]
     },
     "public.user_api_scope": {

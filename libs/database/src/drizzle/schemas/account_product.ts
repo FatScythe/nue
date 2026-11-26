@@ -28,6 +28,7 @@ import {
 } from '../enums';
 import { Businesses } from './business';
 import { GeneralLedgers } from './general_ledger';
+import { Users } from './user';
 import {
   accountTypeEnum,
   chargeCalculationTypeEnum,
@@ -68,7 +69,7 @@ export const AccountProducts = pgTable(
     type: accountTypeEnum('type').$type<AccountProductType>().notNull(),
     status: productStatusEnum('status')
       .$type<AccountProductStatus>()
-      .default(AccountProductStatus.Draft)
+      .default(AccountProductStatus.PendingApproval)
       .notNull(),
 
     overridableFields: text('overridable_fields')
@@ -174,6 +175,15 @@ export const AccountProducts = pgTable(
 
     metadata: jsonb('metadata').default({}).notNull(),
 
+    createdBy: varchar('created_by', { length: 36 })
+      .references(() => Users.id, { onDelete: 'restrict' })
+      .notNull(), // id of the user or api...
+    approvedBy: varchar('approved_by', { length: 36 }).references(
+      () => Users.id,
+      { onDelete: 'restrict' },
+    ), // id of the user or api...
+
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()
       .notNull(),

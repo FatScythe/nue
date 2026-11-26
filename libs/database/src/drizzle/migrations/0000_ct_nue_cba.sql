@@ -1,20 +1,20 @@
-CREATE TYPE "public"."product_status" AS ENUM('draft', 'active', 'inactive', 'deprecated');--> statement-breakpoint
+CREATE TYPE "public"."product_status" AS ENUM('pending_approval', 'rejected', 'draft', 'active', 'inactive', 'deprecated');--> statement-breakpoint
 CREATE TYPE "public"."sharia_contract_type" AS ENUM('murabaha', 'ijarah', 'mudarabah', 'musharakah', 'qard_hasan', 'wakalah', 'istisna');--> statement-breakpoint
 CREATE TYPE "public"."tenor_unit" AS ENUM('days', 'weeks', 'months', 'years');--> statement-breakpoint
-CREATE TYPE "public"."account_status" AS ENUM('pending', 'active', 'suspended', 'frozen', 'closed', 'rejected');--> statement-breakpoint
+CREATE TYPE "public"."account_status" AS ENUM('pending_approval', 'rejected', 'active', 'suspended', 'frozen', 'closed');--> statement-breakpoint
 CREATE TYPE "public"."customer_gender" AS ENUM('male', 'female', 'n/a');--> statement-breakpoint
-CREATE TYPE "public"."customer_status" AS ENUM('pending_verification', 'under_review', 'active', 'suspended', 'frozen', 'deactivated', 'rejected');--> statement-breakpoint
+CREATE TYPE "public"."customer_status" AS ENUM('pending_approval', 'rejected', 'pending_verification', 'under_review', 'active', 'suspended', 'frozen', 'deactivated');--> statement-breakpoint
 CREATE TYPE "public"."customer_tier" AS ENUM('0', '1', '2', '3');--> statement-breakpoint
 CREATE TYPE "public"."customer_type" AS ENUM('individual', 'corporate');--> statement-breakpoint
 CREATE TYPE "public"."gl_category" AS ENUM('asset', 'liability', 'equity', 'income', 'expense');--> statement-breakpoint
 CREATE TYPE "public"."normal_balance" AS ENUM('debit', 'credit');--> statement-breakpoint
 CREATE TYPE "public"."journal_entry_status" AS ENUM('posted', 'pending', 'reversed');--> statement-breakpoint
-CREATE TYPE "public"."lien_status" AS ENUM('active', 'released', 'voided', 'pending_approval');--> statement-breakpoint
+CREATE TYPE "public"."lien_status" AS ENUM('active', 'released', 'voided', 'pending_approval', 'rejected');--> statement-breakpoint
 CREATE TYPE "public"."loan_status" AS ENUM('active', 'pending', 'disbursed', 'paid_off', 'defaulted', 'written_off', 'approved', 'declined');--> statement-breakpoint
 CREATE TYPE "public"."loan_schedule_status" AS ENUM('scheduled', 'pending_approval', 'pending', 'paid', 'partially_paid', 'overdue', 'waived');--> statement-breakpoint
-CREATE TYPE "public"."role_status" AS ENUM('active', 'inactive');--> statement-breakpoint
+CREATE TYPE "public"."role_status" AS ENUM('pending_approval', 'rejected', 'active', 'inactive');--> statement-breakpoint
 CREATE TYPE "public"."transaction_category" AS ENUM('transfer', 'deposit', 'withdrawal', 'fee', 'interest', 'refund', 'reversal');--> statement-breakpoint
-CREATE TYPE "public"."transaction_status" AS ENUM('successful', 'failed', 'pending', 'processing', 'reversed', 'pending_approval');--> statement-breakpoint
+CREATE TYPE "public"."transaction_status" AS ENUM('successful', 'failed', 'pending', 'processing', 'reversed', 'pending_approval', 'rejected');--> statement-breakpoint
 CREATE TYPE "public"."user_api_scope" AS ENUM('office', 'customer', 'account', 'transaction', 'lien', 'loan', 'ledger', 'product', 'team', 'api', 'role', 'configuration');--> statement-breakpoint
 CREATE TYPE "public"."user_status" AS ENUM('active', 'locked', 'blocked', 'pending', 'inactive');--> statement-breakpoint
 CREATE TYPE "public"."user_type" AS ENUM('human', 'api');--> statement-breakpoint
@@ -33,7 +33,7 @@ CREATE TABLE "account_products" (
 	"code" text NOT NULL,
 	"description" text,
 	"type" "account_type" NOT NULL,
-	"status" "product_status" DEFAULT 'draft' NOT NULL,
+	"status" "product_status" DEFAULT 'pending_approval' NOT NULL,
 	"overridable_fields" text[] DEFAULT '{"*"}' NOT NULL,
 	"is_sharia_compliant" boolean DEFAULT false NOT NULL,
 	"sharia_contract_type" "sharia_contract_type",
@@ -68,6 +68,9 @@ CREATE TABLE "account_products" (
 	"fee_income_gl_account_id" varchar(36),
 	"charity_gl_account_id" varchar(36),
 	"metadata" jsonb DEFAULT '{}'::jsonb NOT NULL,
+	"created_by" varchar(36) NOT NULL,
+	"approved_by" varchar(36),
+	"deleted_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "uq_account_products_tenant_code" UNIQUE("tenant_id","code")
@@ -79,7 +82,7 @@ CREATE TABLE "accounts" (
 	"tenant_id" integer NOT NULL,
 	"type" "account_type" NOT NULL,
 	"product_id" varchar(36) NOT NULL,
-	"status" "account_status" DEFAULT 'pending' NOT NULL,
+	"status" "account_status" DEFAULT 'pending_approval' NOT NULL,
 	"account_number" text NOT NULL,
 	"account_name" text NOT NULL,
 	"post_no_debit" boolean DEFAULT false NOT NULL,
@@ -89,7 +92,7 @@ CREATE TABLE "accounts" (
 	"currency" "currency_type" DEFAULT 'ngn' NOT NULL,
 	"book_balance" bigint DEFAULT 0 NOT NULL,
 	"lien_amount" bigint DEFAULT 0 NOT NULL,
-	"created_by" varchar(36),
+	"created_by" varchar(36) NOT NULL,
 	"approved_by" varchar(36),
 	"office_id" integer NOT NULL,
 	"metadata" jsonb DEFAULT '{}'::jsonb NOT NULL,
@@ -117,7 +120,7 @@ CREATE TABLE "customers" (
 	"tenant_id" integer NOT NULL,
 	"office_id" integer NOT NULL,
 	"external_id" varchar(255),
-	"status" "customer_status" DEFAULT 'pending_verification' NOT NULL,
+	"status" "customer_status" DEFAULT 'pending_approval' NOT NULL,
 	"tier" "customer_tier" DEFAULT '0' NOT NULL,
 	"type" "customer_type" NOT NULL,
 	"gender" "customer_gender" DEFAULT 'n/a' NOT NULL,
@@ -134,7 +137,8 @@ CREATE TABLE "customers" (
 	"state" text NOT NULL,
 	"country" text NOT NULL,
 	"documents" jsonb DEFAULT '[]'::jsonb,
-	"created_by" varchar(36),
+	"created_by" varchar(36) NOT NULL,
+	"approved_by" varchar(36),
 	"metadata" jsonb DEFAULT '{}'::jsonb NOT NULL,
 	"deleted_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
@@ -150,7 +154,7 @@ CREATE TABLE "general_ledgers" (
 	"normal_balance" "normal_balance" NOT NULL,
 	"parent_id" varchar(36),
 	"allow_direct_booking" boolean DEFAULT true NOT NULL,
-	"created_by" varchar(36),
+	"created_by" varchar(36) NOT NULL,
 	"approved_by" varchar(36),
 	"deleted_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
@@ -165,7 +169,7 @@ CREATE TABLE "journal_entries" (
 	"entry_date" timestamp with time zone NOT NULL,
 	"description" text NOT NULL,
 	"status" "journal_entry_status" DEFAULT 'posted' NOT NULL,
-	"created_by" varchar(36),
+	"created_by" varchar(36) NOT NULL,
 	"approved_by" varchar(36),
 	"office_id" integer,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
@@ -194,6 +198,7 @@ CREATE TABLE "liens" (
 	"status" "lien_status" DEFAULT 'active' NOT NULL,
 	"expires_at" timestamp with time zone,
 	"created_by" varchar(36) NOT NULL,
+	"approved_by" varchar(36),
 	"deleted_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
@@ -276,7 +281,7 @@ CREATE TABLE "roles" (
 	"name" text NOT NULL,
 	"permissions" jsonb DEFAULT '{"customer":{"view":false,"create":false,"edit":false,"deactivate":false},"product":{"view":false,"create":false,"edit":false,"deactivate":false},"account":{"view":false,"create":false,"edit":false,"deactivate":false},"transaction":{"view":false,"create":false,"edit":false,"deactivate":false},"lien":{"view":false,"create":false,"edit":false,"deactivate":false},"loan":{"view":false,"create":false,"edit":false,"deactivate":false,"disburse":false,"repay":false,"approve":false},"ledger":{"view":false,"create":false,"edit":false,"deactivate":false},"office":{"view":false,"create":false,"edit":false},"team":{"view":false,"create":false,"edit":false,"deactivate":false},"role":{"view":false,"create":false,"edit":false,"deactivate":false},"api":{"view":false,"create":false,"deactivate":false,"edit":false},"configuration":{"view":false,"create":false,"deactivate":false,"edit":false}}'::jsonb NOT NULL,
 	"status" "role_status" NOT NULL,
-	"created_by" varchar(36),
+	"created_by" varchar(36) NOT NULL,
 	"approved_by" varchar(36),
 	"deleted_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
@@ -307,7 +312,7 @@ CREATE TABLE "transactions" (
 	"reference" text NOT NULL,
 	"narration" text,
 	"metadata" jsonb DEFAULT '{}'::jsonb NOT NULL,
-	"created_by" varchar(36),
+	"created_by" varchar(36) NOT NULL,
 	"approved_by" varchar(36),
 	"office_id" integer,
 	"deleted_at" timestamp with time zone,
@@ -346,6 +351,8 @@ ALTER TABLE "account_products" ADD CONSTRAINT "account_products_income_gl_accoun
 ALTER TABLE "account_products" ADD CONSTRAINT "account_products_expense_gl_account_id_general_ledgers_id_fk" FOREIGN KEY ("expense_gl_account_id") REFERENCES "public"."general_ledgers"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "account_products" ADD CONSTRAINT "account_products_fee_income_gl_account_id_general_ledgers_id_fk" FOREIGN KEY ("fee_income_gl_account_id") REFERENCES "public"."general_ledgers"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "account_products" ADD CONSTRAINT "account_products_charity_gl_account_id_general_ledgers_id_fk" FOREIGN KEY ("charity_gl_account_id") REFERENCES "public"."general_ledgers"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "account_products" ADD CONSTRAINT "account_products_created_by_users_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."users"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "account_products" ADD CONSTRAINT "account_products_approved_by_users_id_fk" FOREIGN KEY ("approved_by") REFERENCES "public"."users"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "accounts" ADD CONSTRAINT "accounts_customer_id_customers_id_fk" FOREIGN KEY ("customer_id") REFERENCES "public"."customers"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "accounts" ADD CONSTRAINT "accounts_tenant_id_businesses_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."businesses"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "accounts" ADD CONSTRAINT "accounts_product_id_account_products_id_fk" FOREIGN KEY ("product_id") REFERENCES "public"."account_products"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
@@ -355,6 +362,7 @@ ALTER TABLE "accounts" ADD CONSTRAINT "accounts_office_id_offices_id_fk" FOREIGN
 ALTER TABLE "customers" ADD CONSTRAINT "customers_tenant_id_businesses_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."businesses"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "customers" ADD CONSTRAINT "customers_office_id_offices_id_fk" FOREIGN KEY ("office_id") REFERENCES "public"."offices"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "customers" ADD CONSTRAINT "customers_created_by_users_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."users"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "customers" ADD CONSTRAINT "customers_approved_by_users_id_fk" FOREIGN KEY ("approved_by") REFERENCES "public"."users"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "general_ledgers" ADD CONSTRAINT "general_ledgers_tenant_id_businesses_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."businesses"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "general_ledgers" ADD CONSTRAINT "general_ledgers_parent_id_general_ledgers_id_fk" FOREIGN KEY ("parent_id") REFERENCES "public"."general_ledgers"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "general_ledgers" ADD CONSTRAINT "general_ledgers_created_by_users_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."users"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
@@ -370,6 +378,7 @@ ALTER TABLE "journal_entry_lines" ADD CONSTRAINT "journal_entry_lines_gl_account
 ALTER TABLE "liens" ADD CONSTRAINT "liens_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "liens" ADD CONSTRAINT "liens_tenant_id_businesses_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."businesses"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "liens" ADD CONSTRAINT "liens_created_by_users_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."users"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "liens" ADD CONSTRAINT "liens_approved_by_users_id_fk" FOREIGN KEY ("approved_by") REFERENCES "public"."users"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "loan_details" ADD CONSTRAINT "loan_details_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "loan_details" ADD CONSTRAINT "loan_details_tenant_id_businesses_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."businesses"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "loan_details" ADD CONSTRAINT "loan_details_disbursement_account_id_accounts_id_fk" FOREIGN KEY ("disbursement_account_id") REFERENCES "public"."accounts"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint

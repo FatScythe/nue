@@ -4,6 +4,7 @@ import { and, count, eq, isNull } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import {
+  ACCOUNT_PRODUCT_PROTECTED_FIELDS,
   AccountOverrideEntry,
   AccountProducts,
   AccountProductType,
@@ -235,15 +236,7 @@ export class GAccountService {
     const { accountId, tenantId, tx } = params;
     const dbClient = tx as unknown as NodePgDatabase<typeof schema>;
 
-    const protectedFields = new Set([
-      'id',
-      'tenantId',
-      'accountId',
-      'createdAt',
-      'updatedAt',
-      'deletedAt',
-      'status',
-    ]);
+    const protectedFields = new Set(ACCOUNT_PRODUCT_PROTECTED_FIELDS);
 
     const resolveOverride = (
       overrides: unknown,
@@ -495,6 +488,19 @@ export class GAccountService {
         }));
 
       if (rawSavings) {
+        const toBigIntOrNull = (val: unknown): bigint | null => {
+          if (val === null || val === undefined || val === '') return null;
+          if (typeof val === 'bigint') return val;
+          return BigInt(val as number | string);
+        };
+
+        const toDateOrNull = (val: unknown): Date | null => {
+          if (!val) return null;
+          if (val instanceof Date) return val;
+          const parsed = new Date(val as string | number);
+          return Number.isNaN(parsed.getTime()) ? null : parsed;
+        };
+
         const feeGlOverride = resolveOverride(
           rawSavings.overrides,
           allowedFields,
@@ -512,23 +518,56 @@ export class GAccountService {
           'targetAmount',
         );
         const effectiveTargetAmount = targetAmtOverride.found
-          ? targetAmtOverride.value
-          : (rawSavings.targetAmount ?? null);
+          ? toBigIntOrNull(targetAmtOverride.value)
+          : toBigIntOrNull(rawSavings.targetAmount);
+
+        const targetDateOverride = resolveOverride(
+          rawSavings.overrides,
+          allowedFields,
+          'targetDate',
+        );
+        const effectiveTargetDate = targetDateOverride.found
+          ? toDateOrNull(targetDateOverride.value)
+          : toDateOrNull(rawSavings.targetDate);
+
+        const lockPeriodEndOverride = resolveOverride(
+          rawSavings.overrides,
+          allowedFields,
+          'lockPeriodEnd',
+        );
+        const effectiveLockPeriodEnd = lockPeriodEndOverride.found
+          ? toDateOrNull(lockPeriodEndOverride.value)
+          : toDateOrNull(rawSavings.lockPeriodEnd);
+
+        const withdrawalCountOverride = resolveOverride(
+          rawSavings.overrides,
+          allowedFields,
+          'withdrawalCountThisMonth',
+        );
+        const effectiveWithdrawalCount = withdrawalCountOverride.found
+          ? Number(withdrawalCountOverride.value ?? 0)
+          : Number(rawSavings.withdrawalCountThisMonth ?? 0);
+
+        const minBalanceOverride = resolveOverride(
+          rawSavings.overrides,
+          allowedFields,
+          'minBalance',
+        );
+        const effectiveMinBalance = minBalanceOverride.found
+          ? (toBigIntOrNull(minBalanceOverride.value) ?? 0n)
+          : BigInt(product?.minBalance ?? 0n);
 
         savingsDetails = {
           ...(rawSavings as typeof SavingsDetails.$inferSelect),
           accountId: rawSavings.accountId ?? resolvedAccount.id,
           tenantId: rawSavings.tenantId ?? tenantId,
           feeIncomeGlAccountId: effectiveFeeGlId,
-          targetAmount:
-            effectiveTargetAmount !== null &&
-            effectiveTargetAmount !== undefined
-              ? BigInt(effectiveTargetAmount as bigint | number | string)
-              : null,
-          // interestRate: rawSavings.interestRate // TODO: Add this maybe?
-          //   ? Number(rawSavings.interestRate)
-          //   : 0,
-        };
+          targetAmount: effectiveTargetAmount,
+          targetDate: effectiveTargetDate,
+          lockPeriodEnd: effectiveLockPeriodEnd,
+          withdrawalCountThisMonth: effectiveWithdrawalCount,
+          minBalance: effectiveMinBalance,
+        } as typeof SavingsDetails.$inferSelect;
       }
     }
 

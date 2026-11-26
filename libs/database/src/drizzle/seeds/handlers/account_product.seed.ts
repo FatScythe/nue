@@ -14,6 +14,7 @@ export async function seedAccountProducts(
   payload: {
     tenantId: number;
     genLedger: Array<{ id: string; code: string }>;
+    userId: string;
   },
 ) {
   const { tenantId, genLedger } = payload;
@@ -47,6 +48,8 @@ export async function seedAccountProducts(
       ...(expenseGlAccountId && { expenseGlAccountId }),
       ...(feeIncomeGlAccountId && { feeIncomeGlAccountId }),
       ...(charityGlAccountId && { charityGlAccountId }),
+      createdBy: payload.userId,
+      approvedBy: payload.userId,
     };
   });
 

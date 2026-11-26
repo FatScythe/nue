@@ -1,4 +1,6 @@
 export enum AccountProductStatus {
+  PendingApproval = 'pending_approval', // maker makes a request for checker...
+  Rejected = 'rejected', // checker rejects maker request...
   Draft = 'draft',
   Active = 'active',
   Inactive = 'inactive',

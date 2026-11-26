@@ -6,6 +6,7 @@ import {
   DrizzleProvider,
 } from '@libs/database/drizzle/drizzle.provider';
 import {
+  AccountProductRepository,
   AccountRepository,
   GeneralLedgerRepository,
 } from '@libs/database/drizzle/repository/account';
@@ -29,6 +30,7 @@ import {
     DrizzleProvider,
     // RedisProvider,
     CustomerRepository,
+    AccountProductRepository,
     AccountRepository,
     UserRepository,
     LienRepository,
@@ -42,6 +44,7 @@ import {
     DATABASE_CONNECTION,
     // REDIS_CLIENT,
     CustomerRepository,
+    AccountProductRepository,
     AccountRepository,
     UserRepository,
     LienRepository,

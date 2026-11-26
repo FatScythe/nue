@@ -34,3 +34,13 @@ export const GL_UUID_INVESTMENT_CONTROL =
   'gl_uuid_liability_investment_control';
 export const GL_UUID_INVESTMENT_PROFIT = 'gl_uuid_income_investment_profit';
 export const GL_UUID_CHARITY = 'gl_uuid_liability_charity';
+
+export const ACCOUNT_PRODUCT_PROTECTED_FIELDS: ReadonlyArray<string> = [
+  'id',
+  'tenantId',
+  'accountId',
+  'createdAt',
+  'updatedAt',
+  'deletedAt',
+  'status',
+];
