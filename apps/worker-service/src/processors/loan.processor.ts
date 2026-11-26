@@ -491,7 +491,7 @@ export class LoanProcessor extends BaseWorkerHost {
             transactionDate: moment(transactionAt).format(DATE_FORMAT),
           },
           {
-            userId: null,
+            userId: accountDetail.createdBy,
             officeId: accountDetail.officeId,
             tenantId: effectiveLoanDetail.tenantId,
             accountProducts: [
@@ -523,7 +523,7 @@ export class LoanProcessor extends BaseWorkerHost {
           reference: reference + '_CRD',
           narration: `loan repayment from account id: ${repaymentAccount.id}, account number: ${repaymentAccount.accountNumber}`,
           officeId: accountDetail.officeId,
-          createdBy: null,
+          createdBy: accountDetail.createdBy,
           createdAt: transactionAt,
           updatedAt: transactionAt,
         });
