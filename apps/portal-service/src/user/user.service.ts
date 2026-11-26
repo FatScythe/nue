@@ -1,7 +1,6 @@
-import { HttpStatus, Inject, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable } from '@nestjs/common';
 
 import { and, eq, isNull, or } from 'drizzle-orm';
-import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import momenttz from 'moment-timezone';
 import ms from 'ms';
 import * as otpauth from 'otpauth';
@@ -10,9 +9,9 @@ import { uuidv7 } from 'uuidv7';
 
 import {
   Businesses,
-  DATABASE_CONNECTION,
   DEFAULT_OTP_SECRET_KEY,
   OtpTokenMetadata,
+  RedisService,
   RoleRepository,
   Roles,
   TokenType,
@@ -21,9 +20,14 @@ import {
   UserStatus,
   UserType,
 } from '@libs/database';
-import * as schema from '@libs/database/drizzle/schemas';
 import { TokenSessionService } from '@libs/token';
-import { Environment, getCacheTimeBucket, PortalReqUser } from '@libs/common';
+import {
+  calculatePaginationMeta,
+  Environment,
+  getCacheTimeBucket,
+  PortalReqUser,
+} from '@libs/common';
+import { GRoleService, GUserService } from '@libs/modules';
 import {
   BackgroundProcess,
   EmailWorkerJobEnum,
@@ -32,29 +36,43 @@ import { EmailTemplates } from '@libs/email';
 
 import { ClientException } from '../common/exceptions';
 import { configuration } from '../config';
-import { InviteUserDto } from './dto';
+import { GetAllUsersDto, InviteUserDto } from './dto';
 
 @Injectable()
 export class UserService {
   constructor(
-    @Inject(DATABASE_CONNECTION)
-    private readonly db: NodePgDatabase<typeof schema>,
     private readonly userRepo: UserRepository,
     private readonly roleRepo: RoleRepository,
     private readonly tokenService: TokenSessionService,
     private readonly backgroundProcess: BackgroundProcess,
+    private readonly gUserService: GUserService,
+    private readonly gRoleService: GRoleService,
+    private readonly redisService: RedisService,
   ) {}
+
+  private throwClientError(data: {
+    message: string;
+    code?: string;
+    details?: Record<string, unknown>;
+    httpStatus?: HttpStatus;
+  }): never {
+    throw new ClientException(
+      data.message,
+      data.code ?? 'URS',
+      data.details,
+      data.httpStatus ?? HttpStatus.BAD_REQUEST,
+    );
+  }
 
   async getCurrentUser(user: PortalReqUser) {
     const dbUser = await this.userRepo.findOneWithRole(eq(Users.id, user.sub));
-
     if (!dbUser)
-      throw new ClientException(
-        'Invalid Credentials',
-        'GCU001',
-        undefined,
-        HttpStatus.UNAUTHORIZED,
-      );
+      this.throwClientError({
+        message: 'Invalid Credentials',
+        code: 'GCU001',
+
+        httpStatus: HttpStatus.UNAUTHORIZED,
+      });
 
     const role = dbUser.role;
 
@@ -87,7 +105,7 @@ export class UserService {
     // if secret is not explicitly provided, fetch from DB using emailAddress...
     if (!secret) {
       if (!emailAddress) {
-        throw new ClientException('Invalid Request', 'VOTP01');
+        this.throwClientError({ message: 'Invalid Request', code: 'VOTP01' });
       }
 
       const normalizedEmailAddress = emailAddress.toLowerCase();
@@ -101,7 +119,10 @@ export class UserService {
       });
 
       if (!user || !user.otpKey) {
-        throw new ClientException('Invalid user OTP configuration', 'VOTP02');
+        this.throwClientError({
+          message: 'Invalid user OTP configuration',
+          code: 'VOTP02',
+        });
       }
 
       secret = user.otpKey;
@@ -120,10 +141,10 @@ export class UserService {
     const isValidToken = this.verifyTotp({ otpSecret: secret, token });
 
     if (!isValidToken) {
-      throw new ClientException(
-        'Invalid verification code from authenticator app',
-        'VOTP03',
-      );
+      this.throwClientError({
+        message: 'Invalid verification code from authenticator app',
+        code: 'VOTP03',
+      });
     }
 
     return true;
@@ -176,10 +197,10 @@ export class UserService {
     );
 
     if (emailExist) {
-      throw new ClientException(
-        'A team member with email already exist',
-        'ITM001',
-      );
+      this.throwClientError({
+        message: 'A team member with email already exist',
+        code: 'ITM001',
+      });
     }
 
     const roleExist = await this.roleRepo.exists(
@@ -191,7 +212,7 @@ export class UserService {
     );
 
     if (!roleExist) {
-      throw new ClientException('Invalid role', 'ITM002');
+      this.throwClientError({ message: 'Invalid role', code: 'ITM002' });
     }
 
     const newUserId = uuidv7();
@@ -233,10 +254,10 @@ export class UserService {
     });
 
     if (!existingUser) {
-      throw new ClientException(
-        'No pending invitation found for this user',
-        'ITM003',
-      );
+      this.throwClientError({
+        message: 'No pending invitation found for this user',
+        code: 'ITM003',
+      });
     }
 
     // invalidate any old unused invite tokens for this user...
@@ -252,6 +273,174 @@ export class UserService {
       adminUser,
       isResend: true,
     });
+  }
+
+  async findAllUsers(query: GetAllUsersDto, user: PortalReqUser) {
+    const tenantId = user.tenantId!;
+    const page = Number(query.page ?? '1');
+    const limit = Number(query.limit ?? '10');
+    const offset = (page - 1) * limit;
+
+    const usersMap = await this.gUserService.getTenantUsers(
+      tenantId,
+      this.userRepo.dbClient,
+      this.redisService,
+      { limit: 250 },
+    );
+
+    let items = Array.from(usersMap.values());
+
+    if (query.status) {
+      items = items.filter((u) => u.status === query.status);
+    }
+
+    if (query.search?.trim()) {
+      const term = query.search.trim().toLowerCase();
+      items = items.filter(
+        (u) =>
+          u.firstName.toLowerCase().includes(term) ||
+          u.lastName.toLowerCase().includes(term) ||
+          (u.emailAddress?.toLowerCase().includes(term) ?? false),
+      );
+    }
+
+    const total = items.length;
+    const paginatedUsers = items.slice(offset, offset + limit);
+
+    return {
+      data: paginatedUsers.map((user) => {
+        const {
+          id,
+          firstName,
+          lastName,
+          emailAddress,
+          status,
+          roleId,
+          createdBy,
+          otherNames,
+          createdAt,
+        } = user;
+        return {
+          id,
+          firstName,
+          lastName,
+          otherNames,
+          emailAddress,
+          status,
+          roleId,
+          createdBy: this.gUserService.toActorSummary(createdBy, usersMap),
+          createdAt,
+        };
+      }),
+      meta: calculatePaginationMeta(total, page, limit),
+    };
+  }
+
+  async findUserById(id: string, user: PortalReqUser) {
+    const tenantId = user.tenantId!;
+
+    const usersMap = await this.gUserService.getTenantUsers(
+      tenantId,
+      this.userRepo.dbClient,
+      this.redisService,
+      { limit: 250 },
+    );
+
+    let foundUser = usersMap.get(id) ?? null;
+
+    if (!foundUser)
+      foundUser = await this.gUserService.getTenantUserById(
+        tenantId,
+        id,
+        this.userRepo.dbClient,
+        this.redisService,
+      );
+
+    if (!foundUser) {
+      this.throwClientError({
+        message: `user ${id} not found`,
+        code: 'FUID001',
+        details: { userId: id },
+        httpStatus: HttpStatus.NOT_FOUND,
+      });
+    }
+
+    const rolesMap = await this.gRoleService.getTenantRoles(
+      tenantId,
+      this.userRepo.dbClient,
+      this.redisService,
+    );
+
+    return {
+      id: foundUser.id,
+      status: foundUser.status,
+      emailAddress: foundUser.emailAddress,
+      otherNames: foundUser.otherNames || '',
+      firstName: foundUser.firstName,
+      lastName: foundUser.lastName,
+      role: this.gRoleService.toRoleSummary(foundUser.roleId, rolesMap),
+      createdBy: this.gUserService.toActorSummary(
+        foundUser.createdBy,
+        usersMap,
+      ),
+      approvedBy: this.gUserService.toActorSummary(
+        foundUser.approvedBy,
+        usersMap,
+      ),
+      createdAt: foundUser.createdAt,
+    };
+  }
+
+  async deleteUser(id: string, user: PortalReqUser) {
+    const tenantId = user.tenantId!;
+    const now = new Date();
+
+    const existing = await this.userRepo.findOne({
+      where: and(
+        eq(Users.id, id),
+        eq(Users.tenantId, tenantId),
+        isNull(Users.deletedAt),
+      ),
+      selectFn(table) {
+        return { emailAddress: table.emailAddress };
+      },
+    });
+
+    if (!existing) {
+      this.throwClientError({
+        message: `user ${id} not found`,
+        code: 'DEU001',
+        details: { userId: id },
+        httpStatus: HttpStatus.NOT_FOUND,
+      });
+    }
+
+    const deletedEmail = existing.emailAddress
+      ? existing.emailAddress.startsWith(`DEL_${id}_`)
+        ? existing.emailAddress
+        : `DEL_${id}_${existing.emailAddress}`
+      : null;
+
+    await this.userRepo.update(
+      and(
+        eq(Users.id, id),
+        eq(Users.tenantId, tenantId),
+        isNull(Users.deletedAt),
+      )!,
+      {
+        status: UserStatus.Inactive,
+        ...(deletedEmail ? { emailAddress: deletedEmail } : {}),
+        deletedAt: now,
+      },
+    );
+
+    await this.gUserService.updateTenantUserCache(
+      tenantId,
+      this.userRepo.dbClient,
+      this.redisService,
+    );
+
+    return { message: 'User profile deleted' };
   }
 
   /**
@@ -334,7 +523,10 @@ export class UserService {
 
   async resetUserOtp(userId: string, adminUser: PortalReqUser) {
     if (userId === adminUser.sub) {
-      throw new ClientException('Unable to perform action on self', 'UR001');
+      this.throwClientError({
+        message: 'Unable to perform action on self',
+        code: 'UR001',
+      });
     }
 
     // verify target user belongs to the same tenant and exists...
@@ -352,7 +544,11 @@ export class UserService {
     });
 
     if (!user) {
-      throw new ClientException('User not found or unauthorized', 'UR002');
+      this.throwClientError({
+        message: 'User not found or unauthorized',
+        code: 'UR002',
+        details: { userId },
+      });
     }
 
     // clear otpKey and disable OTP flag...
@@ -406,7 +602,11 @@ export class UserService {
 
   async blockUser(userId: string, adminUser: PortalReqUser) {
     if (userId === adminUser.sub) {
-      throw new ClientException('Unable to perform action on self', 'BU001');
+      this.throwClientError({
+        message: 'Unable to perform action on self',
+        code: 'BU001',
+        httpStatus: HttpStatus.CONFLICT,
+      });
     }
 
     // verify target user belongs to the same tenant and exists...
@@ -423,7 +623,11 @@ export class UserService {
     });
 
     if (!user) {
-      throw new ClientException('User not found or unauthorized', 'BU002');
+      this.throwClientError({
+        message: 'User not found or unauthorized',
+        code: 'BU002',
+        details: { userId },
+      });
     }
 
     const message = 'User account blocked successfully.';
@@ -432,10 +636,10 @@ export class UserService {
     }
 
     if (user.status !== UserStatus.Active) {
-      throw new ClientException(
-        'Invalid user account. Cannot perform action for this user',
-        'BU003',
-      );
+      this.throwClientError({
+        message: 'Invalid user account. Cannot perform action for this user',
+        code: 'BU003',
+      });
     }
 
     // block user's account...
@@ -450,7 +654,10 @@ export class UserService {
 
   async unblockUser(userId: string, adminUser: PortalReqUser) {
     if (userId === adminUser.sub) {
-      throw new ClientException('Unable to perform action on self', 'UBU01');
+      this.throwClientError({
+        message: 'Unable to perform action on self',
+        code: 'UBU01',
+      });
     }
 
     // verify target user belongs to the same tenant and exists...
@@ -467,7 +674,11 @@ export class UserService {
     });
 
     if (!user) {
-      throw new ClientException('User not found or unauthorized', 'UBU02');
+      this.throwClientError({
+        message: 'User not found or unauthorized',
+        code: 'UBU02',
+        details: { userId },
+      });
     }
 
     const message = 'User account activated successfully.';
@@ -476,10 +687,10 @@ export class UserService {
     }
 
     if (user.status !== UserStatus.Blocked) {
-      throw new ClientException(
-        'Invalid user account. Cannot perform action for this user',
-        'BU003',
-      );
+      this.throwClientError({
+        message: 'Invalid user account. Cannot perform action for this user',
+        code: 'BU003',
+      });
     }
 
     // activate user's account...

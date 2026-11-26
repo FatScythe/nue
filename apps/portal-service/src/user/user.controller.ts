@@ -1,11 +1,11 @@
-import { Body, Controller, Get, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 
 import { Resources } from '@libs/database';
 import { ParseUUID, type PortalReqUser } from '@libs/common';
 
 import { Authorize } from '../auth/decorator';
 import { GetUser } from '../common/decorators';
-import { InviteUserDto } from './dto';
+import { GetAllUsersDto, InviteUserDto } from './dto';
 import { UserService } from './user.service';
 
 @Controller('users')
@@ -15,6 +15,24 @@ export class UserController {
   @Get('me')
   async getCurrentUser(@GetUser() user: PortalReqUser) {
     return this.userService.getCurrentUser(user);
+  }
+
+  @Get()
+  @Authorize(Resources.Team, 'view')
+  async getAllUsers(
+    @Query() query: GetAllUsersDto,
+    @GetUser() user: PortalReqUser,
+  ) {
+    return this.userService.findAllUsers(query, user);
+  }
+
+  @Get(':userId')
+  @Authorize(Resources.Team, 'view')
+  async getSingleUsers(
+    @Param('userId', ParseUUID) userId: string,
+    @GetUser() user: PortalReqUser,
+  ) {
+    return this.userService.findUserById(userId, user);
   }
 
   @Post('invite')
@@ -61,4 +79,13 @@ export class UserController {
   ) {
     return this.userService.unblockUser(userId, user);
   }
+
+  // @Post(':userId/delete')
+  // @Authorize(Resources.Team, 'deactivate')
+  // async deleteUser(
+  //   @Param('userId', ParseUUID) userId: string,
+  //   @GetUser() user: PortalReqUser,
+  // ) {
+  //   return this.userService.deleteUser(userId, user);
+  // }
 }

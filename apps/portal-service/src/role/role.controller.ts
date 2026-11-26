@@ -63,6 +63,15 @@ export class RoleController {
     return this.roleService.deactivateRole(roleId, user);
   }
 
+  @Post(':id/delete')
+  @Authorize(Resources.Role, 'deactivate')
+  async deleteRole(
+    @Param('id') roleId: string,
+    @GetUser() user: PortalReqUser,
+  ) {
+    return this.roleService.deleteRole(roleId, user);
+  }
+
   @Get('permission-info')
   @Authorize(Resources.Role, 'view')
   async getRolePermissionInfo() {

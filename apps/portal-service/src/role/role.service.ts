@@ -1,10 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable } from '@nestjs/common';
 
-import { and, eq, ilike, isNull, or } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 
 import {
   actionLabels,
   DEFAULT_PERMISSION,
+  RedisService,
   resourceLabels,
   Resources,
   RoleRepository,
@@ -16,6 +17,7 @@ import {
   validScopes,
 } from '@libs/database';
 import { calculatePaginationMeta, PortalReqUser } from '@libs/common';
+import { GRoleService, GUserService } from '@libs/modules';
 
 import { ClientException } from '../common/exceptions';
 import { CreateRoleDto, GetAllRoles, UpdateRoleDto } from './dto';
@@ -25,29 +27,63 @@ export class RoleService {
   constructor(
     private readonly roleRepo: RoleRepository,
     private readonly userRepo: UserRepository,
+    private readonly redisService: RedisService,
+    private readonly gRoleService: GRoleService,
+    private readonly gUserService: GUserService,
   ) {}
 
+  private throwClientError(data: {
+    message: string;
+    code?: string;
+    details?: Record<string, unknown>;
+    httpStatus?: HttpStatus;
+  }): never {
+    throw new ClientException(
+      data.message,
+      data.code ?? 'RLS',
+      data.details,
+      data.httpStatus ?? HttpStatus.BAD_REQUEST,
+    );
+  }
+
   async createRole(dto: CreateRoleDto, user: PortalReqUser) {
-    const { tenantId } = user;
+    const tenantId = user.tenantId!;
+    const userId = user.sub;
+
     const { name, permissions } = dto;
 
     const roleExist = await this.roleRepo.exists(
       and(
-        eq(Roles.name, dto.name),
-        eq(Roles.tenantId, tenantId!),
+        eq(Roles.name, name),
+        eq(Roles.tenantId, tenantId),
         isNull(Roles.deletedAt),
       ),
     );
 
-    if (roleExist)
-      throw new ClientException(`Role with name - ${dto.name} already exist`);
+    if (roleExist) {
+      this.throwClientError({
+        message: `Role with name - ${name} already exist`,
+        code: 'CR001',
+        details: { name },
+      });
+    }
 
-    await this.roleRepo.create({
+    const createdRole = await this.roleRepo.create({
       name,
       permissions,
       status: RoleStatus.Active,
-      tenantId: tenantId!,
+      tenantId,
+      createdBy: userId,
+      approvedBy: userId,
     });
+
+    if (createdRole) {
+      await this.gRoleService.upsertTenantRoleInCache(
+        tenantId,
+        createdRole,
+        this.redisService,
+      );
+    }
 
     return { message: 'role created sucessfully' };
   }
@@ -61,156 +97,267 @@ export class RoleService {
     dto: UpdateRoleDto;
     user: PortalReqUser;
   }) {
-    const { tenantId } = user;
+    const tenantId = user.tenantId!;
     const { name, permissions } = dto;
 
     const role = await this.roleRepo.findOne({
       where: and(
         eq(Roles.id, roleId),
-        eq(Roles.tenantId, tenantId!),
+        eq(Roles.tenantId, tenantId),
         isNull(Roles.deletedAt),
       ),
     });
 
-    if (!role) throw new ClientException('Role not found or access denied');
+    if (!role) {
+      this.throwClientError({
+        message: 'Role not found or access denied',
+        code: 'UPR001',
+        httpStatus: HttpStatus.NOT_FOUND,
+      });
+    }
 
-    // if name is being changed, check for duplicates in the same tenant org...
     if (name && name !== role.name) {
       const nameExists = await this.roleRepo.exists(
         and(
           eq(Roles.name, name),
-          eq(Roles.tenantId, tenantId!),
+          eq(Roles.tenantId, tenantId),
           isNull(Roles.deletedAt),
         ),
       );
 
       if (nameExists) {
-        throw new ClientException(
-          `Role "${name}" already exists in your organization`,
-        );
+        this.throwClientError({
+          message: `Role "${name}" already exists in your organization`,
+          code: 'UPR002',
+          details: { name },
+        });
       }
     }
 
-    // update the role...
     const updateObj: Partial<typeof Roles.$inferInsert> = {
       ...(name && { name }),
       ...(permissions && { permissions }),
     };
 
-    // only trigger the update if there are changes...
     if (Object.keys(updateObj).length > 0) {
-      await this.roleRepo.update(eq(Roles.id, roleId), updateObj);
+      const updatedRole = await this.roleRepo.update(
+        eq(Roles.id, roleId),
+        updateObj,
+      );
+
+      if (updatedRole) {
+        await this.gRoleService.upsertTenantRoleInCache(
+          tenantId,
+          updatedRole,
+          this.redisService,
+        );
+      }
     }
 
     return { message: 'role updated successfully' };
   }
 
   async getAllRoles(query: GetAllRoles, user: PortalReqUser) {
+    const tenantId = user.tenantId!;
+
     const page = Number(query.page ?? '1');
     const limit = Number(query.limit ?? '10');
     const offset = (page - 1) * limit;
 
-    const conditions = [
-      isNull(Roles.deletedAt),
-      or(eq(Roles.tenantId, user.tenantId!), isNull(Roles.tenantId)),
-    ];
+    const [rolesMap, usersMap] = await Promise.all([
+      this.gRoleService.getTenantRoles(
+        tenantId,
+        this.roleRepo.dbClient,
+        this.redisService,
+      ),
+      this.gUserService.getTenantUsers(
+        tenantId,
+        this.roleRepo.dbClient,
+        this.redisService,
+      ),
+    ]);
 
-    if (query.search) {
-      conditions.push(ilike(Roles.name, `%${query.search}%`));
+    let items = Array.from(rolesMap.values());
+
+    const statusFilter = query.status;
+    if (statusFilter) {
+      items = items.filter((r) => r.status === statusFilter);
     }
 
-    const whereClause = and(...conditions);
+    const searchTerm = query.search?.trim().toLowerCase();
 
-    const [roles, total] = await this.roleRepo.findAndCount({
-      where: whereClause,
-      limit,
-      offset,
-      selectFn: (rolesTable) => ({
-        id: rolesTable.id,
-        name: rolesTable.name,
-        status: rolesTable.status,
-        permissions: rolesTable.permissions,
-        createdAt: rolesTable.createdAt,
-        tenantId: rolesTable.tenantId,
-      }),
-    });
+    if (searchTerm) {
+      items = items.filter(
+        (r) =>
+          r.name.toLowerCase().includes(searchTerm) ||
+          r.status.toLowerCase().includes(searchTerm),
+      );
+    }
+
+    const total = items.length;
+    const paginatedRoles = items.slice(offset, offset + limit);
 
     return {
-      data: roles.map((role) => ({
+      data: paginatedRoles.map((role) => ({
         id: role.id,
         name: role.name,
         status: role.status,
         permissions: role.permissions,
         createdAt: role.createdAt,
-        isCustomRole: role.tenantId === user.tenantId,
+        isCustomRole: role.tenantId === tenantId,
+        createdBy: this.gUserService.toActorSummary(role.createdBy, usersMap),
+        approvedBy: this.gUserService.toActorSummary(role.approvedBy, usersMap),
       })),
       meta: calculatePaginationMeta(total, page, limit),
     };
   }
 
   async activateRole(roleId: string, adminUser: PortalReqUser) {
+    const tenantId = adminUser.tenantId!;
+
     const role = await this.roleRepo.findOne({
       where: and(
         eq(Roles.id, roleId),
-        eq(Roles.tenantId, adminUser.tenantId!),
+        eq(Roles.tenantId, tenantId),
         isNull(Roles.deletedAt),
       ),
     });
 
     if (!role) {
-      throw new ClientException('Role not found', 'ROL001');
+      this.throwClientError({
+        message: 'Role not found',
+        code: 'ARL001',
+        httpStatus: HttpStatus.NOT_FOUND,
+        details: { roleId },
+      });
     }
 
     if (role.status === RoleStatus.Active) {
-      throw new ClientException('Role is already active', 'ROL002');
+      this.throwClientError({
+        message: 'Role is already active',
+        code: 'ARL002',
+        details: { roleStatus: role.status },
+      });
     }
 
-    // update status to active...
-    await this.roleRepo.update(eq(Roles.id, roleId), {
+    const updatedRole = await this.roleRepo.update(eq(Roles.id, roleId), {
       status: RoleStatus.Active,
     });
+
+    if (updatedRole) {
+      await this.gRoleService.upsertTenantRoleInCache(
+        tenantId,
+        updatedRole,
+        this.redisService,
+      );
+    }
 
     return { message: 'Role activated successfully' };
   }
 
   async deactivateRole(roleId: string, adminUser: PortalReqUser) {
+    const tenantId = adminUser.tenantId!;
+
     const role = await this.roleRepo.findOne({
       where: and(
         eq(Roles.id, roleId),
-        eq(Roles.tenantId, adminUser.tenantId!),
+        eq(Roles.tenantId, tenantId),
         isNull(Roles.deletedAt),
       ),
     });
 
     if (!role) {
-      throw new ClientException('Role not found', 'ROL001');
+      this.throwClientError({
+        message: 'Role not found',
+        code: 'DRL001',
+        httpStatus: HttpStatus.NOT_FOUND,
+        details: { roleId },
+      });
     }
 
     if (role.status === RoleStatus.Inactive) {
-      throw new ClientException('Role is already inactive', 'ROL003');
+      this.throwClientError({
+        message: 'Role is already inactive',
+        code: 'DRL002',
+        details: { roleStatus: role.status },
+      });
     }
 
-    // ensure no active users are currently assigned to this role before deactivating it...
     const assignedUsersCount = await this.userRepo.count(
       and(
         eq(Users.roleId, roleId),
-        eq(Users.tenantId, adminUser.tenantId!),
+        eq(Users.tenantId, tenantId),
         eq(Users.status, UserStatus.Active),
       ),
     );
 
     if (assignedUsersCount > 0) {
-      throw new ClientException(
-        `Cannot deactivate role because it is currently assigned to ${assignedUsersCount} active user(s)`,
-        'ROL004',
-      );
+      this.throwClientError({
+        message: `Cannot deactivate role because it is currently assigned to ${assignedUsersCount} active user(s)`,
+        code: 'DRL004',
+        details: { assignedUsersCount, roleId },
+      });
     }
 
-    await this.roleRepo.update(eq(Roles.id, roleId), {
+    const updatedRole = await this.roleRepo.update(eq(Roles.id, roleId), {
       status: RoleStatus.Inactive,
     });
 
+    if (updatedRole) {
+      await this.gRoleService.upsertTenantRoleInCache(
+        tenantId,
+        updatedRole,
+        this.redisService,
+      );
+    }
+
     return { message: 'Role deactivated successfully' };
+  }
+
+  async deleteRole(id: string, user: PortalReqUser) {
+    const tenantId = user.tenantId!;
+    const now = new Date();
+
+    const existing = await this.roleRepo.findOne({
+      where: and(
+        eq(Roles.id, id),
+        eq(Roles.tenantId, tenantId),
+        isNull(Roles.deletedAt),
+      ),
+    });
+
+    if (!existing) {
+      this.throwClientError({
+        message: `role ${id} not found`,
+        code: 'DER001',
+        details: { roleId: id },
+        httpStatus: HttpStatus.NOT_FOUND,
+      });
+    }
+
+    const deletedName = existing.name.startsWith(`DEL_${id}_`)
+      ? existing.name
+      : `DEL_${id}_${existing.name}`;
+
+    await this.roleRepo.update(
+      and(
+        eq(Roles.id, id),
+        eq(Roles.tenantId, tenantId),
+        isNull(Roles.deletedAt),
+      )!,
+      {
+        name: deletedName,
+        deletedAt: now,
+      },
+    );
+
+    await this.gRoleService.removeTenantRoleFromCache(
+      tenantId,
+      id,
+      this.redisService,
+    );
+
+    return { message: 'Role deleted sucessfully' };
   }
 
   getRoleScopes() {
