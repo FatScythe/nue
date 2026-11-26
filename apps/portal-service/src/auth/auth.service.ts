@@ -53,6 +53,20 @@ export class AuthService {
     private readonly backgroundProcess: BackgroundProcess,
   ) {}
 
+  private throwClientError(data: {
+    message: string;
+    code?: string;
+    details?: Record<string, unknown>;
+    httpStatus?: HttpStatus;
+  }): never {
+    throw new ClientException(
+      data.message,
+      data.code ?? 'AHS',
+      data.details,
+      data.httpStatus ?? HttpStatus.BAD_REQUEST,
+    );
+  }
+
   async loginUser(
     { emailAddress, otp = '', password = '', rememberMe = false }: LoginDto,
     res: Response,
@@ -66,43 +80,43 @@ export class AuthService {
     );
 
     if (!userRole)
-      throw new ClientException(
-        'Invalid Credentials',
-        'LU000',
-        undefined,
-        HttpStatus.UNAUTHORIZED,
-      );
+      this.throwClientError({
+        message: 'Invalid Credentials',
+        code: 'LU000',
+
+        httpStatus: HttpStatus.UNAUTHORIZED,
+      });
 
     const role = userRole.role;
 
     if (!userRole.otpKey || !userRole.hashedPassword) {
       // TODO: Send Email
-      throw new ClientException(
-        'Account setup incomplete. Please check your email to set up your password and OTP.',
-        'LU_SETUP_REQUIRED',
-        {
+      this.throwClientError({
+        message:
+          'Account setup incomplete. Please check your email to set up your password and OTP.',
+        code: 'LU_SETUP_REQUIRED',
+        details: {
           setUpPassword: !userRole.hashedPassword,
           setUpOtp: !userRole.otpKey,
         },
-        HttpStatus.UNAUTHORIZED,
-      );
+        httpStatus: HttpStatus.UNAUTHORIZED,
+      });
     }
 
     if (userRole.status !== UserStatus.Active)
-      throw new ClientException(
-        'User status is not active',
-        'LU001',
-        undefined,
-        HttpStatus.UNAUTHORIZED,
-      );
+      this.throwClientError({
+        message: 'User status is not active',
+        code: 'LU001',
+        httpStatus: HttpStatus.UNAUTHORIZED,
+      });
 
     if (!role || !role?.permissions)
-      throw new ClientException(
-        'Invalid user role',
-        'LU002',
-        undefined,
-        HttpStatus.UNAUTHORIZED,
-      );
+      this.throwClientError({
+        message: 'Invalid user role',
+        code: 'LU002',
+
+        httpStatus: HttpStatus.UNAUTHORIZED,
+      });
 
     const cacheKey = `${this.LOGIN_KEY}_${emailAddress}`;
 
@@ -120,7 +134,8 @@ export class AuthService {
     const loginExpirySeconds = this.LOGIN_EXPIRY; // 5 mins
 
     if (!verifiedUserPwd) {
-      if (otp) throw new ClientException('Invalid Request', 'LU003');
+      if (otp)
+        this.throwClientError({ message: 'Invalid Request', code: 'LU003' });
 
       const isCorrectPassword = await verifyHashData(
         userRole.hashedPassword,
@@ -154,10 +169,10 @@ export class AuthService {
             status: UserStatus.Locked,
           });
 
-          throw new ClientException(
-            'User account blocked, please contact support',
-            'LUOO4',
-          );
+          this.throwClientError({
+            message: 'User account blocked, please contact support',
+            code: 'LUOO4',
+          });
         }
 
         retryCount++;
@@ -174,20 +189,28 @@ export class AuthService {
             ? 'User account will be locked on next failed attempt. Kindly reset your password'
             : `User account will be locked after ${retryLeft} failed attempts`;
 
-        throw new ClientException(error);
+        this.throwClientError({ message: error });
       }
 
       // passsword is correct, provide OTP...
       await this.redisService.setEx(cacheKey, loginExpirySeconds, 'yes');
 
-      throw new ClientException('Please provide OTP', 'LU006', {
-        otpRequested: true,
+      this.throwClientError({
+        message: 'Please provide OTP',
+        code: 'LU006',
+        details: {
+          otpRequested: true,
+        },
       });
     } else {
       // OTP is passed in the body dto...
       if (!otp)
-        throw new ClientException('Please provide OTP', 'LU007', {
-          otpRequested: true,
+        this.throwClientError({
+          message: 'Please provide OTP',
+          code: 'LU007',
+          details: {
+            otpRequested: true,
+          },
         });
 
       await this.userService.validateTotp({
@@ -248,7 +271,7 @@ export class AuthService {
         user.status === UserStatus.Blocked ||
         user.status === UserStatus.Inactive
       ) {
-        throw new ClientException('Please contact support.');
+        this.throwClientError({ message: 'Please contact support.' });
       }
 
       // invalidate any old unused invite tokens for this user...
@@ -298,7 +321,10 @@ export class AuthService {
   async resetPassword(dto: ResetPasswordDto) {
     // ensure passwords matches...
     if (dto.password !== dto.confirmPassword) {
-      throw new ClientException('Passwords do not match', 'RP000');
+      this.throwClientError({
+        message: 'Passwords do not match',
+        code: 'RP000',
+      });
     }
 
     // verify & delete token from db ...
@@ -307,10 +333,10 @@ export class AuthService {
     ]);
 
     if (!tokenRecord || tokenRecord.type !== TokenType.PasswordReset) {
-      throw new ClientException(
-        'Invalid or expired password reset link',
-        'RP001',
-      );
+      this.throwClientError({
+        message: 'Invalid or expired password reset link',
+        code: 'RP001',
+      });
     }
 
     // fetch user and verify they are strictly Active...
@@ -320,10 +346,10 @@ export class AuthService {
     });
 
     if (!user || user.status !== UserStatus.Active) {
-      throw new ClientException(
-        'Action not allowed. User must be active.',
-        'RP002',
-      );
+      this.throwClientError({
+        message: 'Action not allowed. User must be active.',
+        code: 'RP002',
+      });
     }
 
     // hash new password and update...
@@ -348,7 +374,10 @@ export class AuthService {
     ]);
 
     if (!tokenRecord) {
-      throw new ClientException('Invalid or expired token', 'VS001');
+      this.throwClientError({
+        message: 'Invalid or expired token',
+        code: 'VS001',
+      });
     }
 
     const user = await this.userRepo.findOne({
@@ -364,7 +393,7 @@ export class AuthService {
     });
 
     if (!user || user.status === UserStatus.Blocked) {
-      throw new ClientException('Invalid Credentials', 'VS002');
+      this.throwClientError({ message: 'Invalid Credentials', code: 'VS002' });
     }
 
     const setUpPassword = !user.hashedPassword;
@@ -412,7 +441,10 @@ export class AuthService {
     ]);
 
     if (!tokenRecord) {
-      throw new ClientException('Invalid or expired token', 'CS001');
+      this.throwClientError({
+        message: 'Invalid or expired token',
+        code: 'CS001',
+      });
     }
 
     const user = await this.userRepo.findOne({
@@ -420,7 +452,7 @@ export class AuthService {
     });
 
     if (!user) {
-      throw new ClientException('Invalid Credentials', 'CS002');
+      this.throwClientError({ message: 'Invalid Credentials', code: 'CS002' });
     }
 
     const updatePayload: Partial<typeof Users.$inferInsert> = {
@@ -430,7 +462,10 @@ export class AuthService {
     // handle password setup if missing...
     if (!user.hashedPassword) {
       if (!dto.password) {
-        throw new ClientException('Password is required', 'CS003');
+        this.throwClientError({
+          message: 'Password is required',
+          code: 'CS003',
+        });
       }
 
       updatePayload.hashedPassword = await hashData(dto.password);
@@ -439,15 +474,18 @@ export class AuthService {
     // handle OTP setup if missing (new user invite or admin OTP reset)...
     if (!user.secretKey) {
       if (!dto.otp) {
-        throw new ClientException('OTP code is required', 'CS004');
+        this.throwClientError({
+          message: 'OTP code is required',
+          code: 'CS004',
+        });
       }
 
       const cachedSecret = tokenRecord.metadata?.temporaryOtpSecret;
       if (!cachedSecret) {
-        throw new ClientException(
-          'OTP session expired, please restart setup',
-          'CS005',
-        );
+        this.throwClientError({
+          message: 'OTP session expired, please restart setup',
+          code: 'CS005',
+        });
       }
 
       const isValid = this.userService.verifyTotp({
@@ -456,10 +494,10 @@ export class AuthService {
       });
 
       if (!isValid) {
-        throw new ClientException(
-          'Invalid verification code from authenticator app',
-          'CS006',
-        );
+        this.throwClientError({
+          message: 'Invalid verification code from authenticator app',
+          code: 'CS006',
+        });
       }
 
       updatePayload.secretKey = cachedSecret;
