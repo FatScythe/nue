@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 
 import { eq, SQL } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
@@ -9,6 +9,7 @@ import { DATABASE_CONNECTION } from '@libs/database/drizzle/drizzle.provider';
 import * as schema from '@libs/database/drizzle/schemas';
 import { Roles, Users } from '@libs/database/drizzle/schemas';
 import { DBTransaction } from '@libs/database/drizzle/types';
+import { CoreException } from '@libs/common';
 
 import { UserStatus } from '../../enums';
 
@@ -21,21 +22,37 @@ export class UserRepository extends BaseRepository<typeof Users> {
     super(db, Users);
   }
 
+  buildError(data: {
+    message: string;
+    code?: string;
+    details?: Record<string, unknown>;
+    httpStatus?: HttpStatus;
+  }): CoreException {
+    const {
+      message,
+      code = 'USR',
+      httpStatus = HttpStatus.INTERNAL_SERVER_ERROR,
+      details,
+    } = data;
+    return new CoreException({
+      message,
+      code,
+      httpStatus: httpStatus,
+      details,
+      layer: 'REPOSITORY',
+      module: 'USER',
+    });
+  }
+
   async transformAndValidate(
     data: typeof Users.$inferInsert,
   ): Promise<typeof Users.$inferInsert> {
     const { id = '', tenantId } = data;
 
-    const errOpt = {
-      cause: {
-        code: 'VALIDATION_FAILED',
-        layer: 'REPOSITORY',
-        module: 'USER',
-      },
-    };
-
     if (!tenantId)
-      throw new Error('tenant id is required to create a new user', errOpt);
+      throw this.buildError({
+        message: 'tenant id is required to create a new user',
+      });
 
     return {
       ...data,

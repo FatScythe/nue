@@ -1,4 +1,4 @@
-import { Inject } from '@nestjs/common';
+import { HttpStatus, Inject } from '@nestjs/common';
 
 import { sql, SQL } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
@@ -7,6 +7,7 @@ import { PgTable } from 'drizzle-orm/pg-core';
 import { DATABASE_CONNECTION } from '@libs/database/drizzle/drizzle.provider';
 import * as schema from '@libs/database/drizzle/schemas';
 import { DatabaseClient, DBTransaction } from '@libs/database/drizzle/types';
+import { CoreException } from '@libs/common';
 
 // checks if it is drizzle col. extract the primitive type else return what was passed...
 type UnwrapColumn<T> = T extends { _: { data: infer D } } ? D : T;
@@ -28,14 +29,27 @@ export type InferSelect<T> = T extends PgTable
       }
     : T;
 
+export type DbClient = DBTransaction | NodePgDatabase<typeof schema>;
+
 export abstract class BaseRepository<TTable extends PgTable> {
+  dbClient: NodePgDatabase<typeof schema>;
+
   constructor(
     @Inject(DATABASE_CONNECTION)
     protected readonly db: NodePgDatabase<typeof schema>,
     protected readonly table: TTable,
-  ) {}
+  ) {
+    this.dbClient = this.db;
+  }
 
-  abstract transformAndValidate(
+  protected abstract buildError(data: {
+    message: string;
+    code?: string;
+    details?: Record<string, unknown>;
+    httpStatus?: HttpStatus;
+  }): CoreException;
+
+  protected abstract transformAndValidate(
     data: TTable['_']['inferInsert'],
   ): Promise<TTable['_']['inferInsert']>;
 

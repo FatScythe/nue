@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { uuidv7 } from 'uuidv7';
@@ -8,6 +8,7 @@ import { DATABASE_CONNECTION } from '@libs/database/drizzle/drizzle.provider';
 import { LienStatus } from '@libs/database/drizzle/enums';
 import * as schema from '@libs/database/drizzle/schemas';
 import { Liens } from '@libs/database/drizzle/schemas';
+import { CoreException } from '@libs/common';
 
 @Injectable()
 export class LienRepository extends BaseRepository<typeof Liens> {
@@ -18,25 +19,43 @@ export class LienRepository extends BaseRepository<typeof Liens> {
     super(db, Liens);
   }
 
+  buildError(data: {
+    message: string;
+    code?: string;
+    details?: Record<string, unknown>;
+    httpStatus?: HttpStatus;
+  }): CoreException {
+    const {
+      message,
+      code = 'LIR',
+      httpStatus = HttpStatus.INTERNAL_SERVER_ERROR,
+      details,
+    } = data;
+    return new CoreException({
+      message,
+      code,
+      httpStatus: httpStatus,
+      details,
+      layer: 'REPOSITORY',
+      module: 'LIEN',
+    });
+  }
+
   async transformAndValidate(
     data: typeof Liens.$inferInsert,
   ): Promise<typeof Liens.$inferInsert> {
     const { tenantId, accountId, createdBy } = data;
 
-    const errOpt = {
-      cause: {
-        code: 'VALIDATION_FAILED',
-        layer: 'REPOSITORY',
-        module: 'ACCOUNT_LIEN',
-      },
-    };
-
     if (!tenantId)
-      throw new Error('tenant id is required to create a lien', errOpt);
+      throw this.buildError({
+        message: 'tenant id is required to create a lien',
+      });
 
-    if (!accountId) throw new Error('account id is required', errOpt);
+    if (!accountId)
+      throw this.buildError({ message: 'account id is required' });
 
-    if (!createdBy) throw new Error('creator user id is required', errOpt);
+    if (!createdBy)
+      throw this.buildError({ message: 'creator user id is required' });
 
     return {
       ...data,

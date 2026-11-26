@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 
 import { and, eq } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
@@ -6,9 +6,10 @@ import { v7 as uuidv7 } from 'uuid';
 
 import { BaseRepository } from '@libs/database/drizzle/base.repository';
 import { DATABASE_CONNECTION } from '@libs/database/drizzle/drizzle.provider';
-import { JournalEntries } from '@libs/database/drizzle/schemas';
 import * as schema from '@libs/database/drizzle/schemas';
+import { JournalEntries } from '@libs/database/drizzle/schemas';
 import { DBTransaction } from '@libs/database/drizzle/types';
+import { CoreException } from '@libs/common';
 
 @Injectable()
 export class JournalEntryRepository extends BaseRepository<
@@ -21,36 +22,57 @@ export class JournalEntryRepository extends BaseRepository<
     super(db, JournalEntries);
   }
 
+  buildError(data: {
+    message: string;
+    code?: string;
+    details?: Record<string, unknown>;
+    httpStatus?: HttpStatus;
+  }): CoreException {
+    const {
+      message,
+      code = 'JER',
+      httpStatus = HttpStatus.INTERNAL_SERVER_ERROR,
+      details,
+    } = data;
+    return new CoreException({
+      message,
+      code,
+      httpStatus: httpStatus,
+      details,
+      layer: 'REPOSITORY',
+      module: 'JOURNAL_ENTRY',
+    });
+  }
+
   async transformAndValidate(
     data: typeof JournalEntries.$inferInsert,
   ): Promise<typeof JournalEntries.$inferInsert> {
     const { tenantId, description, entryDate, createdBy } = data;
 
-    const errOpt = {
-      cause: {
-        code: 'VALIDATION_FAILED',
-        layer: 'REPOSITORY',
-        module: 'JOURNAL_ENTRY',
-      },
-    };
-
     if (!tenantId) {
-      throw new Error(
-        'Tenant ID is required to record a journal entry',
-        errOpt,
-      );
+      throw this.buildError({
+        message: 'Tenant ID is required to record a journal entry',
+      });
     }
 
     if (!description) {
-      throw new Error('Description is required for a journal entry', errOpt);
+      throw this.buildError({
+        message: 'Description is required for a journal entry',
+        code: 'VALIDATION_FAILED',
+        httpStatus: HttpStatus.BAD_REQUEST,
+      });
     }
 
     if (!entryDate) {
-      throw new Error('Entry date is required for a journal entry', errOpt);
+      throw this.buildError({
+        message: 'Entry date is required for a journal entry',
+        code: 'VALIDATION_FAILED',
+        httpStatus: HttpStatus.BAD_REQUEST,
+      });
     }
 
     if (!createdBy) {
-      throw new Error('Creator User ID is required', errOpt);
+      throw this.buildError({ message: 'Creator User ID is required' });
     }
 
     return {

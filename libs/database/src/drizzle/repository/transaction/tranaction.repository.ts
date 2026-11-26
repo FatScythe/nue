@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { uuidv7 } from 'uuidv7';
@@ -8,6 +8,7 @@ import { DATABASE_CONNECTION } from '@libs/database/drizzle/drizzle.provider';
 import { TransactionStatus } from '@libs/database/drizzle/enums';
 import * as schema from '@libs/database/drizzle/schemas';
 import { Transactions } from '@libs/database/drizzle/schemas';
+import { CoreException } from '@libs/common';
 
 @Injectable()
 export class TransactionRepository extends BaseRepository<typeof Transactions> {
@@ -18,23 +19,40 @@ export class TransactionRepository extends BaseRepository<typeof Transactions> {
     super(db, Transactions);
   }
 
+  buildError(data: {
+    message: string;
+    code?: string;
+    details?: Record<string, unknown>;
+    httpStatus?: HttpStatus;
+  }): CoreException {
+    const {
+      message,
+      code = 'TNR',
+      httpStatus = HttpStatus.INTERNAL_SERVER_ERROR,
+      details,
+    } = data;
+    return new CoreException({
+      message,
+      code,
+      httpStatus: httpStatus,
+      details,
+      layer: 'REPOSITORY',
+      module: 'TRANSACTION',
+    });
+  }
+
   async transformAndValidate(
     data: typeof Transactions.$inferInsert,
   ): Promise<typeof Transactions.$inferInsert> {
     const { id, tenantId, createdBy } = data;
 
-    const errOpt = {
-      cause: {
-        code: 'VALIDATION_FAILED',
-        layer: 'REPOSITORY',
-        module: 'TRANSACTION',
-      },
-    };
-
     if (!tenantId)
-      throw new Error('tenant id is required to perform a transaction', errOpt);
+      throw this.buildError({
+        message: 'tenant id is required to perform a transaction',
+      });
 
-    if (!createdBy) throw new Error('creator user id is required', errOpt);
+    if (!createdBy)
+      throw this.buildError({ message: 'creator user id is required' });
 
     return {
       ...data,

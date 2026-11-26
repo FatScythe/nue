@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { uuidv7 } from 'uuidv7';
@@ -8,6 +8,7 @@ import { DATABASE_CONNECTION } from '@libs/database/drizzle/drizzle.provider';
 import { CustomerStatus, CustomerType } from '@libs/database/drizzle/enums';
 import * as schema from '@libs/database/drizzle/schemas';
 import { Customers } from '@libs/database/drizzle/schemas';
+import { CoreException } from '@libs/common';
 
 @Injectable()
 export class CustomerRepository extends BaseRepository<typeof Customers> {
@@ -16,6 +17,28 @@ export class CustomerRepository extends BaseRepository<typeof Customers> {
     protected readonly db: NodePgDatabase<typeof schema>,
   ) {
     super(db, Customers);
+  }
+
+  buildError(data: {
+    message: string;
+    code?: string;
+    details?: Record<string, unknown>;
+    httpStatus?: HttpStatus;
+  }): CoreException {
+    const {
+      message,
+      code = 'CUR',
+      httpStatus = HttpStatus.INTERNAL_SERVER_ERROR,
+      details,
+    } = data;
+    return new CoreException({
+      message,
+      code,
+      httpStatus: httpStatus,
+      details,
+      layer: 'REPOSITORY',
+      module: 'CUSTOMER',
+    });
   }
 
   async transformAndValidate(
@@ -31,47 +54,49 @@ export class CustomerRepository extends BaseRepository<typeof Customers> {
       emailAddress,
     } = data;
 
-    const errOpt = {
-      cause: {
+    if (!emailAddress)
+      throw this.buildError({
+        message: 'email address is required',
         code: 'VALIDATION_FAILED',
-        layer: 'REPOSITORY',
-        module: 'CUSTOMER',
-      },
-    };
-
-    if (!emailAddress) throw new Error('email address is required', errOpt);
+        httpStatus: HttpStatus.BAD_REQUEST,
+      });
     if (!data.tenantId)
-      throw new Error(
-        'tenant id is required to open create a customer',
-        errOpt,
-      );
-    if (!data.createdBy) throw new Error('creator user id is required', errOpt);
+      throw this.buildError({
+        message: 'tenant id is required to open create a customer',
+      });
+    if (!data.createdBy)
+      throw this.buildError({ message: 'creator user id is required' });
 
     if (type === CustomerType.Individual) {
       if (!firstName || !lastName) {
-        throw new Error(
-          'first name and last name is required for individual customers',
-          errOpt,
-        );
+        throw this.buildError({
+          message:
+            'first name and last name is required for individual customers',
+          code: 'VALIDATION_FAILED',
+          httpStatus: HttpStatus.BAD_REQUEST,
+        });
       }
       if (!dateOfBirth) {
-        throw new Error(
-          'date of birth is required for individual customers',
-          errOpt,
-        );
+        throw this.buildError({
+          message: 'date of birth is required for individual customers',
+          code: 'VALIDATION_FAILED',
+          httpStatus: HttpStatus.BAD_REQUEST,
+        });
       }
     } else if (type === CustomerType.Corporate) {
       if (!businessName) {
-        throw new Error(
-          'business name is required for corporate customers',
-          errOpt,
-        );
+        throw this.buildError({
+          message: 'business name is required for corporate customers',
+          code: 'VALIDATION_FAILED',
+          httpStatus: HttpStatus.BAD_REQUEST,
+        });
       }
       if (!dateOfIncorporation) {
-        throw new Error(
-          'date of incorporation is required for corporate customers',
-          errOpt,
-        );
+        throw this.buildError({
+          message: 'date of incorporation is required for corporate customers',
+          code: 'VALIDATION_FAILED',
+          httpStatus: HttpStatus.BAD_REQUEST,
+        });
       }
     }
 
@@ -90,18 +115,4 @@ export class CustomerRepository extends BaseRepository<typeof Customers> {
       emailAddress: emailAddress.toLowerCase().trim(),
     };
   }
-
-  /**
-   * create a new customer profile...
-   */
-  // override async create(
-  //   data: typeof customers.$inferInsert,
-  //   tx?: DBTransaction,
-  // ) {
-  //   const result = await this.getClient(tx)
-  //     .insert(customers)
-  //     .values(data)
-  //     .returning();
-  //   return result[0];
-  // }
 }

@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { uuidv7 } from 'uuidv7';
@@ -11,9 +11,9 @@ import {
   Accounts,
   LoanDetails,
   SavingsDetails,
-  // FixedDepositDetails,
 } from '@libs/database/drizzle/schemas';
 import { DBTransaction } from '@libs/database/drizzle/types';
+import { CoreException } from '@libs/common';
 
 @Injectable()
 export class AccountRepository extends BaseRepository<typeof Accounts> {
@@ -24,6 +24,28 @@ export class AccountRepository extends BaseRepository<typeof Accounts> {
     super(db, Accounts);
   }
 
+  buildError(data: {
+    message: string;
+    code?: string;
+    details?: Record<string, unknown>;
+    httpStatus?: HttpStatus;
+  }): CoreException {
+    const {
+      message,
+      code = 'ACR',
+      httpStatus = HttpStatus.INTERNAL_SERVER_ERROR,
+      details,
+    } = data;
+    return new CoreException({
+      message,
+      code,
+      httpStatus: httpStatus,
+      details,
+      layer: 'REPOSITORY',
+      module: 'ACCOUNT',
+    });
+  }
+
   async createSavingDetails(
     data: typeof SavingsDetails.$inferInsert,
     tx?: DBTransaction,
@@ -31,21 +53,13 @@ export class AccountRepository extends BaseRepository<typeof Accounts> {
     const db = tx || this.db;
     const { accountId, tenantId } = data;
 
-    const errOpt = {
-      cause: {
-        code: 'VALIDATION_FAILED',
-        layer: 'REPOSITORY',
-        module: 'ACCOUNT_SAVINGS',
-      },
-    };
-
     if (!tenantId)
-      throw new Error(
-        'tenant id is required to open a savings account',
-        errOpt,
-      );
+      throw this.buildError({
+        message: 'tenant id is required to open a savings account',
+      });
 
-    if (!accountId) throw new Error('parent account id is required', errOpt);
+    if (!accountId)
+      throw this.buildError({ message: 'parent account id is required' });
 
     const result = await db.insert(SavingsDetails).values(data);
 
@@ -59,96 +73,71 @@ export class AccountRepository extends BaseRepository<typeof Accounts> {
     const db = tx || this.db;
     const { accountId, tenantId } = data;
 
-    const errOpt = {
-      cause: {
-        code: 'VALIDATION_FAILED',
-        layer: 'REPOSITORY',
-        module: 'ACCOUNT_LOAN',
-      },
-    };
-
     if (!tenantId)
-      throw new Error(
-        'tenant id is required to open a savings account',
-        errOpt,
-      );
+      throw this.buildError({
+        message: 'tenant id is required to open a loan account',
+        code: 'ASRL',
+      });
 
-    if (!accountId) throw new Error('parent account id is required', errOpt);
+    if (!accountId)
+      throw this.buildError({
+        message: 'parent account id is required',
+        code: 'ASRL',
+      });
 
     const result = await db.insert(LoanDetails).values(data);
 
     return result[0] || null;
   }
 
-  // async createFixedDepositDetails(
-  //   data: typeof fixedDepositDetails.$inferInsert,
-  // ): Promise<typeof fixedDepositDetails.$inferSelect | null> {
-  //   const { accountId, tenantId } = data;
-
-  //   const errOpt = {
-  //     cause: {
-  //       code: 'VALIDATION_FAILED',
-  //       layer: 'REPOSITORY',
-  //       module: 'ACCOUNT_FIXED_DEPOSIT',
-  //     },
-  //   };
-
-  //   if (!tenantId)
-  //     throw new Error(
-  //       'tenant id is required to open a fixed deposit account',
-  //       errOpt,
-  //     );
-
-  //   if (!accountId) throw new Error('parent account id is required', errOpt);
-
-  //   const result = await this.db.insert(fixedDepositDetails).values(data);
-
-  //   return result[0] || null;
-  // }
-
   async transformAndValidate(
     data: typeof Accounts.$inferInsert,
   ): Promise<typeof Accounts.$inferInsert> {
     const {
       tenantId,
-      // productId,
+      productId,
       customerId,
       accountNumber,
       accountName,
       createdBy,
     } = data;
 
-    const errOpt = {
-      cause: {
-        code: 'VALIDATION_FAILED',
-        layer: 'REPOSITORY',
-        module: 'ACCOUNT',
-      },
-    };
-
     if (!tenantId)
-      throw new Error('tenant id is required to open an account', errOpt);
+      throw this.buildError({
+        message: 'tenant id is required to open an account',
+      });
 
-    // if (!productId)
-    //   throw new Error(
-    //     'product id is required. Every account must belong to a product',
-    //     errOpt,
-    //   );
+    if (!productId)
+      throw this.buildError({
+        message:
+          'product id is required. Every account must belong to a product',
+        code: 'VALIDATION_FAILED',
+        httpStatus: HttpStatus.BAD_REQUEST,
+      });
 
     if (!customerId)
-      throw new Error('customer id is required to link this account', errOpt);
+      throw this.buildError({
+        message: 'customer id is required to link this account',
+        code: 'VALIDATION_FAILED',
+        httpStatus: HttpStatus.BAD_REQUEST,
+      });
 
-    if (!createdBy) throw new Error('creator user id is required', errOpt);
+    if (!createdBy)
+      throw this.buildError({ message: 'creator user id is required' });
 
-    if (accountNumber && accountNumber.length < 10) {
-      throw new Error('Account number must be at least 10 digits', errOpt);
+    if (!accountNumber || accountNumber?.length < 10) {
+      throw this.buildError({
+        message: 'Account number must be at least 10 digits',
+        code: 'VALIDATION_FAILED',
+        httpStatus: HttpStatus.BAD_REQUEST,
+      });
     }
 
     return {
       ...data,
       id: uuidv7(),
       ...(accountName && { accountName: accountName.toUpperCase().trim() }),
-      status: data.status || AccountStatus.Pending,
+      status: data.status || AccountStatus.PendingApproval,
       lienAmount: data.lienAmount || 0n,
       bookBalance: data.bookBalance || 0n,
     };

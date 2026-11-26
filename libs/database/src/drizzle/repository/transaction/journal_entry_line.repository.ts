@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 
 import { eq } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
@@ -6,9 +6,10 @@ import { v7 as uuidv7 } from 'uuid';
 
 import { BaseRepository } from '@libs/database/drizzle/base.repository';
 import { DATABASE_CONNECTION } from '@libs/database/drizzle/drizzle.provider';
-import { JournalEntryLines } from '@libs/database/drizzle/schemas';
 import * as schema from '@libs/database/drizzle/schemas';
+import { JournalEntryLines } from '@libs/database/drizzle/schemas';
 import { DBTransaction } from '@libs/database/drizzle/types';
+import { CoreException } from '@libs/common';
 
 @Injectable()
 export class JournalEntryLineRepository extends BaseRepository<
@@ -21,25 +22,43 @@ export class JournalEntryLineRepository extends BaseRepository<
     super(db, JournalEntryLines);
   }
 
+  buildError(data: {
+    message: string;
+    code?: string;
+    details?: Record<string, unknown>;
+    httpStatus?: HttpStatus;
+  }): CoreException {
+    const {
+      message,
+      code = 'JLR',
+      httpStatus = HttpStatus.INTERNAL_SERVER_ERROR,
+      details,
+    } = data;
+    return new CoreException({
+      message,
+      code,
+      httpStatus: httpStatus,
+      details,
+      layer: 'REPOSITORY',
+      module: 'JOURNAL_ENTRY_LINE',
+    });
+  }
+
   async transformAndValidate(
     data: typeof JournalEntryLines.$inferInsert,
   ): Promise<typeof JournalEntryLines.$inferInsert> {
     const { journalEntryId, glAccountId, debit, credit, description } = data;
 
-    const errOpt = {
-      cause: {
-        code: 'VALIDATION_FAILED',
-        layer: 'REPOSITORY',
-        module: 'JOURNAL_ENTRY_LINE',
-      },
-    };
-
     if (!journalEntryId) {
-      throw new Error('Journal Entry ID is required for a line item', errOpt);
+      throw this.buildError({
+        message: 'Journal Entry ID is required for a line item',
+      });
     }
 
     if (!glAccountId) {
-      throw new Error('GL Account ID is required for a line item', errOpt);
+      throw this.buildError({
+        message: 'GL Account ID is required for a line item',
+      });
     }
 
     const debitVal = BigInt(debit ?? 0n);
@@ -50,10 +69,12 @@ export class JournalEntryLineRepository extends BaseRepository<
     const isPureCredit = creditVal > 0n && debitVal === 0n;
 
     if (!isPureDebit && !isPureCredit) {
-      throw new Error(
-        'A journal line must have either debit > 0 or credit > 0, but not both or neither',
-        errOpt,
-      );
+      throw this.buildError({
+        message:
+          'A journal line must have either debit > 0 or credit > 0, but not both or neither',
+        code: 'VALIDATION_FAILED',
+        httpStatus: HttpStatus.BAD_REQUEST,
+      });
     }
 
     return {

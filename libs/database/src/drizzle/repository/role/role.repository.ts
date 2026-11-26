@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { uuidv7 } from 'uuidv7';
@@ -8,6 +8,7 @@ import { DATABASE_CONNECTION } from '@libs/database/drizzle/drizzle.provider';
 import * as schema from '@libs/database/drizzle/schemas';
 import { Roles } from '@libs/database/drizzle/schemas';
 import { DBTransaction } from '@libs/database/drizzle/types';
+import { CoreException } from '@libs/common';
 
 @Injectable()
 export class RoleRepository extends BaseRepository<typeof Roles> {
@@ -18,24 +19,44 @@ export class RoleRepository extends BaseRepository<typeof Roles> {
     super(db, Roles);
   }
 
+  buildError(data: {
+    message: string;
+    code?: string;
+    details?: Record<string, unknown>;
+    httpStatus?: HttpStatus;
+  }): CoreException {
+    const {
+      message,
+      code = 'RLR',
+      httpStatus = HttpStatus.INTERNAL_SERVER_ERROR,
+      details,
+    } = data;
+    return new CoreException({
+      message,
+      code,
+      httpStatus: httpStatus,
+      details,
+      layer: 'REPOSITORY',
+      module: 'ROLE',
+    });
+  }
+
   async transformAndValidate(
     data: typeof Roles.$inferInsert,
   ): Promise<typeof Roles.$inferInsert> {
     const { id = '', name, tenantId } = data;
 
-    const errOpt = {
-      cause: {
-        code: 'VALIDATION_FAILED',
-        layer: 'REPOSITORY',
-        module: 'ROLE',
-      },
-    };
-
     if (!tenantId)
-      throw new Error('tenant id is required to create a new role', errOpt);
+      throw this.buildError({
+        message: 'tenant id is required to create a new role',
+      });
 
     if (!name)
-      throw new Error('role name is required to create a new role', errOpt);
+      throw this.buildError({
+        message: 'role name is required to create a new role',
+        code: 'VALIDATION_FAILED',
+        httpStatus: HttpStatus.BAD_REQUEST,
+      });
 
     return {
       ...data,
