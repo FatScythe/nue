@@ -6,9 +6,8 @@ import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import moment from 'moment';
 
 import {
+  AccountProductStatus,
   AccountProductType,
-  // AccountProducts,
-  // AccountProductStatus,
   AccountStatus,
   CustomerGender,
   CustomerRepository,
@@ -21,6 +20,7 @@ import {
 import { DATABASE_CONNECTION } from '@libs/database/drizzle/drizzle.provider';
 import * as schema from '@libs/database/drizzle/schemas';
 import {
+  AccountProducts,
   Accounts,
   Customers,
   Offices,
@@ -67,30 +67,13 @@ export class CustomerService {
     user: CoreReqUser,
   ): Promise<CreateCustomerRespDto> {
     const dbClient = this.db;
-
-    const officeCheck = dbClient.query.Offices.findFirst({
-      where: and(
-        eq(Offices.id, dto.officeId),
-        eq(Offices.tenantId, user.tenantId!),
-      ),
-      columns: { id: true },
-    });
-
-    /*
-    const productCheck = dto.createSavingsAccount
-      ? dbClient.query.accountProducts.findFirst({
-          where: and(
-            eq(schema.accountProducts.id, dto.productId),
-            eq(schema.accountProducts.tenantId, user.tenantId!),
-          ),
-          columns: { id: true, status: true },
-        })
-      : Promise.resolve(true);
-    */
+    const tenantId = user.tenantId!;
 
     // we check if the office belongs to the tenant...
-    const office = await officeCheck;
-    // const [office, product] = await Promise.all([officeCheck, productCheck]);
+    const office = await dbClient.query.Offices.findFirst({
+      where: and(eq(Offices.id, dto.officeId), eq(Offices.tenantId, tenantId)),
+      columns: { id: true },
+    });
 
     if (!office) {
       throw new ApiException(
@@ -100,31 +83,11 @@ export class CustomerService {
       );
     }
 
-    /*
-    if (!product) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'invalid account product',
-        { error_code: 'CC0002' },
-      );
-    }
-
-    // product might be inactive/deprecated...
-    if (
-      typeof product !== 'boolean' &&
-      product?.status !== AccountProductStatus.Active
-    )
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'account product is not active',
-        { error_code: 'CC0003' },
-      );
-    */
-
+    const normalizedEmailAddress = dto.emailAddress?.trim()?.toLowerCase();
     const customerExist = await this.customerRepo.exists(
       and(
-        eq(Customers.emailAddress, dto.emailAddress),
-        eq(Customers.tenantId, user.tenantId!),
+        eq(Customers.emailAddress, normalizedEmailAddress),
+        eq(Customers.tenantId, tenantId),
       ),
     );
 
@@ -147,10 +110,10 @@ export class CustomerService {
       // create customer...
       const customer = await this.customerRepo.create(
         {
-          tenantId: user.tenantId!,
+          tenantId,
           officeId: dto.officeId,
           createdBy: user.id,
-          emailAddress: dto.emailAddress,
+          emailAddress: normalizedEmailAddress,
           phoneNumber: dto.phoneNumber,
           street: dto.street,
           state: dto.state,
@@ -171,6 +134,7 @@ export class CustomerService {
             gender: dto.gender,
             dateOfBirth: dto.dateOfBirth,
           }),
+
           ...(dto.type === CustomerType.Corporate && {
             businessName: dto.businessName,
             dateOfIncorporation: dto.dateOfIncorporation,
@@ -198,7 +162,7 @@ export class CustomerService {
           const glAccount = await this.generalLedgerRepo.findOne({
             where: and(
               eq(GeneralLedgers.code, openingBalanceGlCode),
-              eq(GeneralLedgers.tenantId, user.tenantId!),
+              eq(GeneralLedgers.tenantId, tenantId),
               isNull(GeneralLedgers.deletedAt),
             ),
             selectFn: (glTable) => ({
@@ -236,35 +200,81 @@ export class CustomerService {
             ? `${customer.firstName} ${customer.lastName}`.trim()
             : customer.businessName!;
 
-        // create account using enum type...
+        const savingsProduct = await dbClient.query.AccountProducts.findFirst({
+          where: and(
+            eq(AccountProducts.id, dto.savingsAccountProductId),
+            eq(AccountProducts.tenantId, tenantId),
+          ),
+        });
+
+        if (!savingsProduct) {
+          throw new ApiException(
+            ApiErrorCode.BadRequest,
+            'invalid account product id',
+            { error_code: 'CC0010' },
+          );
+        }
+
+        if (savingsProduct.type !== AccountProductType.Savings) {
+          throw new ApiException(
+            ApiErrorCode.BadRequest,
+            'selected product is not a savings account product',
+            { error_code: 'CC0011' },
+          );
+        }
+
+        if (savingsProduct.status !== AccountProductStatus.Active) {
+          throw new ApiException(
+            ApiErrorCode.BadRequest,
+            'selected savings product is not active',
+            { error_code: 'CC0012' },
+          );
+        }
+
+        if (!savingsProduct.controlGlAccountId) {
+          throw new ApiException(
+            ApiErrorCode.InternalServerError,
+            'account product is missing a control GL account mapping',
+            { error_code: 'CC0013' },
+          );
+        }
+
+        const savingsDetailsInput = {
+          withdrawalCountThisMonth: 0,
+          feeIncomeGlAccountId: null,
+          targetAmount: null,
+          targetDate: null,
+          lockPeriodEnd: null,
+        };
+
         const accountResult = await this.accountService.createAccountRecord(
           {
             customerId: customer.id,
             productId: dto.savingsAccountProductId,
             productType: AccountProductType.Savings,
             accountName: effectiveAccountName,
-            openingBalanceMajor: '0', // TODO: Opening balance gl transaction...
+            openingBalanceMajor: dto.openingBalance || '0',
             openingCashGlId: cashGlId,
             officeId: dto.officeId,
             userId: user.id,
-            tenantId: user.tenantId!,
+            tenantId,
+            ...(savingsProduct ? { product: savingsProduct } : {}),
+            savingsDetailsInput,
             ...(dto.createdDate && {
               createdAt: moment(dto.createdDate).toDate(),
             }),
             ...(dto.activateCustomer && { status: AccountStatus.Active }),
           },
-          tx, // pass db transaction...
+          tx,
         );
 
-        await tx.insert(SavingsDetails).values({
-          accountId: accountResult.accountId,
-          tenantId: user.tenantId!,
-          withdrawalCountThisMonth: 0,
-          feeIncomeGlAccountId: null,
-          targetAmount: null,
-          targetDate: null,
-          lockPeriodEnd: null,
-        });
+        if (!accountResult.savingsDetails) {
+          await tx.insert(SavingsDetails).values({
+            accountId: accountResult.accountId,
+            tenantId: user.tenantId!,
+            ...savingsDetailsInput,
+          });
+        }
 
         savingsId = accountResult.accountId;
       }
@@ -274,7 +284,7 @@ export class CustomerService {
       throw new ApiException(
         ApiErrorCode.InternalServerError,
         'unable to create customer',
-        { error_code: 'CC0010' },
+        { error_code: 'CC0014' },
         HttpStatus.INTERNAL_SERVER_ERROR,
       );
 

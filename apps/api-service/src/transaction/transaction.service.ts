@@ -5,6 +5,7 @@ import { and, eq } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import {
+  AccountProducts,
   AccountProductType,
   Accounts,
   GeneralLedgerRepository,
@@ -54,7 +55,15 @@ export class TransactionService {
 
   async postMultiLegTransfer(
     payload: TransferPayload,
-    context: { userId: string; officeId: number; tenantId: number },
+    context: {
+      userId: string;
+      officeId: number;
+      tenantId: number;
+      accountProducts?: (typeof AccountProducts.$inferSelect)[];
+      accountDetails?: Array<
+        typeof LoanDetails.$inferSelect | typeof SavingsDetails.$inferSelect
+      >;
+    },
     opts?: { dbTrnx?: NodePgDatabase<typeof schema> },
   ) {
     const response = await this.gLedgerService.postMultiLegTransfer(
@@ -82,14 +91,6 @@ export class TransactionService {
     }
 
     const senderAcc = await this.db.query.Accounts.findFirst({
-      // columns: {
-      //   id: true,
-      //   bookBalance: true,
-      //   lienAmount: true,
-      //   officeId: true,
-      //   tenantId: true,
-      //   type: true,
-      // },
       where: and(
         eq(Accounts.id, dto.senderAccountId),
         eq(Accounts.tenantId, tenantId!),

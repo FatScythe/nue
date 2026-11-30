@@ -1,6 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
-import { IsValidDate, IsValidReference } from '@lib/common/src/validators';
+import {
+  IsNumericString,
+  IsValidDate,
+  IsValidReference,
+} from '@lib/common/src';
 import {
   IsBoolean,
   IsEmail,
@@ -64,7 +68,7 @@ export class CreateCustomerDto {
 
   @ApiPropertyOptional({
     description:
-      'Flag indicating whether to create an associated savings account',
+      'Flag indicating whether to create an associated savings account, requires product id, optional opening balance and gl code',
     default: false,
     example: false,
   })
@@ -88,9 +92,23 @@ export class CreateCustomerDto {
       'Cash/Vault GL code used to fund the opening balance (defaults to Main Cash Vault if omitted)',
     example: '1000-01',
   })
-  @IsNotEmpty()
+  @ValidateIf((dto) => dto.createSavingsAccount)
+  @IsOptional()
+  @IsValidReference()
   @IsString()
   cashGlCode?: string;
+
+  @ValidateIf((dto) => dto.createSavingsAccount)
+  @ApiPropertyOptional({
+    description: 'Initial deposit amount on account opening',
+    example: '0.0',
+  })
+  @IsOptional()
+  @IsNumericString({
+    min: 0,
+    maxDecimalPlaces: 2,
+  })
+  openingBalance?: string;
 
   @ApiPropertyOptional({
     description: 'Date of creation in YYYY-MM-DD format',
