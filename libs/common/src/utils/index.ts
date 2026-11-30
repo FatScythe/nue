@@ -292,3 +292,48 @@ export const isEmail = (variable: any): variable is string => {
 
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(variable);
 };
+
+export function updateMetaData<T extends Record<string, unknown>>(
+  currentMeta: T | null | undefined,
+  updates: Partial<T>,
+): T {
+  const base = (currentMeta ?? {}) as T;
+  const result: Record<string, unknown> = { ...base };
+
+  for (const [key, value] of Object.entries(updates)) {
+    if (value === undefined) continue;
+
+    const existingValue = result[key];
+    const isPlainObject =
+      typeof value === 'object' && value !== null && !Array.isArray(value);
+    const isExistingPlainObject =
+      typeof existingValue === 'object' &&
+      existingValue !== null &&
+      !Array.isArray(existingValue);
+
+    if (isPlainObject && isExistingPlainObject) {
+      result[key] = {
+        ...(existingValue as Record<string, unknown>),
+        ...(value as Record<string, unknown>),
+      };
+    } else {
+      result[key] = value;
+    }
+  }
+
+  return result as T;
+}
+
+export function toCamelCase(input: string): string {
+  const cleaned = input
+    .trim()
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[_\s-]+/g, ' ')
+    .toLowerCase();
+
+  const [first = '', ...rest] = cleaned.split(' ').filter(Boolean);
+  return (
+    first +
+    rest.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join('')
+  );
+}

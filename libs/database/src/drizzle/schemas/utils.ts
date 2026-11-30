@@ -5,6 +5,8 @@ import {
   AccountProductType,
   ChargeCalculationType,
   ChargeTime,
+  CustomerTier,
+  CustomerType,
   InterestRateType,
   LoanRepaymentFrequency,
   MoratoriumType,
@@ -53,14 +55,32 @@ export const chargeTimeEnum = pgEnum(
   'charge_time',
   Object.values(ChargeTime) as [string, ...string[]],
 );
+
 export const repaymentProcessingStrategyEnum = pgEnum(
   'repayment_processing_strategy',
   Object.values(RepaymentProcessingStrategy) as [string, ...string[]],
 );
 
+export const customerTierEnum = pgEnum(
+  'customer_tier',
+  Object.values(CustomerTier) as [string, ...string[]],
+);
+
+export const customerTypeEnum = pgEnum(
+  'customer_type',
+  Object.values(CustomerType) as [string, ...string[]],
+);
+
 // portal role permission default...
 export const DEFAULT_PERMISSION = {
   [Resources.Customer]: {
+    view: false,
+    create: false,
+    edit: false,
+    deactivate: false,
+    approve: false,
+  },
+  [Resources.Kyc]: {
     view: false,
     create: false,
     edit: false,

@@ -10,6 +10,7 @@ import { seedAccounts } from './handlers/account.seed';
 import { seedBusinessTenant } from './handlers/business.seed';
 import { seedCustomers } from './handlers/customer.seed';
 import { seedGeneralLedgers } from './handlers/general_ledger.seed';
+import { seedKycTiers } from './handlers/kyc_tiers.seed';
 import { seedOffices } from './handlers/office.seed';
 import { seedCoreRoles } from './handlers/role.seed';
 import { seedSystemAdmin } from './handlers/system_admin.seed';
@@ -32,22 +33,22 @@ async function runSeeds() {
 
   try {
     await db.transaction(async (tx) => {
-      // Step 1: System Admin
+      // System Admin
       const sysAdmin = await runSeedTask('System Admin', () =>
         seedSystemAdmin(tx),
       );
 
-      // Step 2: Business Tenant
+      // Business Tenant
       const business = await runSeedTask('Business Tenant', () =>
         seedBusinessTenant(tx),
       );
 
-      // Step 3: Core Roles (Requires sysAdmin.id)
+      // Core Roles (Requires sysAdmin.id)
       const coreRole = await runSeedTask('Core Admin Role', () =>
         seedCoreRoles(tx, { sysAdminId: sysAdmin.id }),
       );
 
-      // Step 4: Business Users (Requires business.id, sysAdmin.id, coreRole.id)
+      // Business Users (Requires business.id, sysAdmin.id, coreRole.id)
       const { humanUser } = await runSeedTask(
         'Business Users (Human & API)',
         () =>
@@ -58,7 +59,7 @@ async function runSeeds() {
           }),
       );
 
-      // Step 5: General Ledgers (Requires business.id, sysAdmin.id)
+      // General Ledgers (Requires business.id, sysAdmin.id)
       const genLedger = await runSeedTask('General Ledgers', () =>
         seedGeneralLedgers(tx, {
           businessId: business.id,
@@ -66,14 +67,14 @@ async function runSeeds() {
         }),
       );
 
-      // Step 6: Offices (Requires business.id)
+      // Offices (Requires business.id)
       const office = await runSeedTask('Head Office', () =>
         seedOffices(tx, {
           businessId: business.id,
         }),
       );
 
-      // Step 7: Customers
+      // Customers
       const customers = await runSeedTask('Customers', () =>
         seedCustomers(tx, {
           tenantId: business.id,
@@ -82,7 +83,7 @@ async function runSeeds() {
         }),
       );
 
-      // Step 8: Account-Product
+      // Account-Product
       const accountProducts = await runSeedTask('Account Products', () =>
         seedAccountProducts(tx, {
           tenantId: business.id,
@@ -91,7 +92,7 @@ async function runSeeds() {
         }),
       );
 
-      // Step 9: Accounts
+      // Accounts
       const accounts = await runSeedTask('Accounts', () =>
         seedAccounts(tx, {
           tenantId: business.id,
@@ -99,6 +100,14 @@ async function runSeeds() {
           controlGlAccountId: genLedger.find(
             (i) => i.code === DEFAULT_GL_DEPOSIT_CODE,
           )?.id,
+          userId: humanUser.id,
+        }),
+      );
+
+      // KYC Tier
+      const kycTiers = await runSeedTask('KYC Tiers', () =>
+        seedKycTiers(tx, {
+          tenantId: business.id,
           userId: humanUser.id,
         }),
       );

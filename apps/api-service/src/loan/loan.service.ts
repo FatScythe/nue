@@ -1302,7 +1302,7 @@ export class LoanService {
           tenantId: accountData.tenantId!,
           userId,
         },
-        { throwApiError: true, dbTrnx: tx },
+        { dbTrnx: tx },
       );
 
       await tx.insert(Transactions).values({

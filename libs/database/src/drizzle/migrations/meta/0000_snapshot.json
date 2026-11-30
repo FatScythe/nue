@@ -1,5 +1,5 @@
 {
-  "id": "e1e814ba-7a8a-4577-8b53-834ac27ac132",
+  "id": "a3743832-a4cd-4617-93f2-c4f6e7568224",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -1697,6 +1697,230 @@
       },
       "isRLSEnabled": false
     },
+    "public.tenant_kyc_tiers": {
+      "name": "tenant_kyc_tiers",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "varchar(36)",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "tier": {
+          "name": "tier",
+          "type": "customer_tier",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "varchar(120)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "customer_type": {
+          "name": "customer_type",
+          "type": "customer_type",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "steps": {
+          "name": "steps",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "required_documents": {
+          "name": "required_documents",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "single_transaction_limit": {
+          "name": "single_transaction_limit",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "daily_transaction_limit": {
+          "name": "daily_transaction_limit",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "monthly_transaction_limit": {
+          "name": "monthly_transaction_limit",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "max_balance_limit": {
+          "name": "max_balance_limit",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "is_active": {
+          "name": "is_active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "varchar(36)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "approved_by": {
+          "name": "approved_by",
+          "type": "varchar(36)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "idx_tenant_kyc_tiers_tenant_tier_type_unique": {
+          "name": "idx_tenant_kyc_tiers_tenant_tier_type_unique",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "tier",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "customer_type",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"tenant_kyc_tiers\".\"deleted_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_tenant_kyc_tiers_tenant_active": {
+          "name": "idx_tenant_kyc_tiers_tenant_active",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "is_active",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "deleted_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "tenant_kyc_tiers_tenant_id_businesses_id_fk": {
+          "name": "tenant_kyc_tiers_tenant_id_businesses_id_fk",
+          "tableFrom": "tenant_kyc_tiers",
+          "tableTo": "businesses",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "tenant_kyc_tiers_created_by_users_id_fk": {
+          "name": "tenant_kyc_tiers_created_by_users_id_fk",
+          "tableFrom": "tenant_kyc_tiers",
+          "tableTo": "users",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "tenant_kyc_tiers_approved_by_users_id_fk": {
+          "name": "tenant_kyc_tiers_approved_by_users_id_fk",
+          "tableFrom": "tenant_kyc_tiers",
+          "tableTo": "users",
+          "columnsFrom": [
+            "approved_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.liens": {
       "name": "liens",
       "schema": "",
@@ -2582,7 +2806,7 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true,
-          "default": "'{\"customer\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"product\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"account\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"transaction\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"lien\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"loan\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"disburse\":false,\"repay\":false,\"approve\":false},\"ledger\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"office\":{\"view\":false,\"create\":false,\"edit\":false},\"team\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"role\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"api\":{\"view\":false,\"create\":false,\"deactivate\":false,\"edit\":false,\"approve\":false},\"configuration\":{\"view\":false,\"create\":false,\"deactivate\":false,\"edit\":false,\"approve\":false}}'::jsonb"
+          "default": "'{\"customer\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"kyc\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"product\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"account\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"transaction\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"lien\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"loan\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"disburse\":false,\"repay\":false,\"approve\":false},\"ledger\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"office\":{\"view\":false,\"create\":false,\"edit\":false},\"team\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"role\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"api\":{\"view\":false,\"create\":false,\"deactivate\":false,\"edit\":false,\"approve\":false},\"configuration\":{\"view\":false,\"create\":false,\"deactivate\":false,\"edit\":false,\"approve\":false}}'::jsonb"
         },
         "status": {
           "name": "status",
@@ -3443,24 +3667,6 @@
         "deactivated"
       ]
     },
-    "public.customer_tier": {
-      "name": "customer_tier",
-      "schema": "public",
-      "values": [
-        "0",
-        "1",
-        "2",
-        "3"
-      ]
-    },
-    "public.customer_type": {
-      "name": "customer_type",
-      "schema": "public",
-      "values": [
-        "individual",
-        "corporate"
-      ]
-    },
     "public.gl_category": {
       "name": "gl_category",
       "schema": "public",
@@ -3586,6 +3792,7 @@
         "ledger",
         "product",
         "team",
+        "kyc",
         "api",
         "role",
         "configuration"
@@ -3635,6 +3842,24 @@
       "values": [
         "upfront",
         "installment"
+      ]
+    },
+    "public.customer_tier": {
+      "name": "customer_tier",
+      "schema": "public",
+      "values": [
+        "0",
+        "1",
+        "2",
+        "3"
+      ]
+    },
+    "public.customer_type": {
+      "name": "customer_type",
+      "schema": "public",
+      "values": [
+        "individual",
+        "corporate"
       ]
     },
     "public.currency_type": {

@@ -4,8 +4,6 @@ CREATE TYPE "public"."tenor_unit" AS ENUM('days', 'weeks', 'months', 'years');--
 CREATE TYPE "public"."account_status" AS ENUM('pending_approval', 'rejected', 'pending', 'active', 'suspended', 'frozen', 'closed');--> statement-breakpoint
 CREATE TYPE "public"."customer_gender" AS ENUM('male', 'female', 'n/a');--> statement-breakpoint
 CREATE TYPE "public"."customer_status" AS ENUM('pending_approval', 'rejected', 'pending_verification', 'under_review', 'active', 'suspended', 'frozen', 'deactivated');--> statement-breakpoint
-CREATE TYPE "public"."customer_tier" AS ENUM('0', '1', '2', '3');--> statement-breakpoint
-CREATE TYPE "public"."customer_type" AS ENUM('individual', 'corporate');--> statement-breakpoint
 CREATE TYPE "public"."gl_category" AS ENUM('asset', 'liability', 'equity', 'income', 'expense');--> statement-breakpoint
 CREATE TYPE "public"."gl_status" AS ENUM('active', 'inactive', 'pending_approval', 'rejected');--> statement-breakpoint
 CREATE TYPE "public"."normal_balance" AS ENUM('debit', 'credit');--> statement-breakpoint
@@ -16,12 +14,14 @@ CREATE TYPE "public"."loan_schedule_status" AS ENUM('scheduled', 'pending_approv
 CREATE TYPE "public"."role_status" AS ENUM('pending_approval', 'rejected', 'active', 'inactive');--> statement-breakpoint
 CREATE TYPE "public"."transaction_category" AS ENUM('transfer', 'deposit', 'withdrawal', 'fee', 'interest', 'refund', 'reversal');--> statement-breakpoint
 CREATE TYPE "public"."transaction_status" AS ENUM('successful', 'failed', 'pending', 'processing', 'reversed', 'pending_approval', 'rejected');--> statement-breakpoint
-CREATE TYPE "public"."user_api_scope" AS ENUM('office', 'customer', 'account', 'transaction', 'lien', 'loan', 'ledger', 'product', 'team', 'api', 'role', 'configuration');--> statement-breakpoint
+CREATE TYPE "public"."user_api_scope" AS ENUM('office', 'customer', 'account', 'transaction', 'lien', 'loan', 'ledger', 'product', 'team', 'kyc', 'api', 'role', 'configuration');--> statement-breakpoint
 CREATE TYPE "public"."user_status" AS ENUM('active', 'locked', 'blocked', 'pending', 'inactive');--> statement-breakpoint
 CREATE TYPE "public"."user_type" AS ENUM('human', 'api');--> statement-breakpoint
 CREATE TYPE "public"."account_type" AS ENUM('savings', 'current', 'fixed_deposit', 'loan', 'financing');--> statement-breakpoint
 CREATE TYPE "public"."charge_type" AS ENUM('fixed', 'percentage');--> statement-breakpoint
 CREATE TYPE "public"."charge_time" AS ENUM('upfront', 'installment');--> statement-breakpoint
+CREATE TYPE "public"."customer_tier" AS ENUM('0', '1', '2', '3');--> statement-breakpoint
+CREATE TYPE "public"."customer_type" AS ENUM('individual', 'corporate');--> statement-breakpoint
 CREATE TYPE "public"."currency_type" AS ENUM('ngn', 'usd');--> statement-breakpoint
 CREATE TYPE "public"."interest_rate_type" AS ENUM('flat', 'declining_balance');--> statement-breakpoint
 CREATE TYPE "public"."moratorium_type" AS ENUM('none', 'principal_only', 'principal_and_interest');--> statement-breakpoint
@@ -190,6 +190,27 @@ CREATE TABLE "journal_entry_lines" (
 	CONSTRAINT "chk_debit_xor_credit" CHECK (("journal_entry_lines"."debit" > 0 AND "journal_entry_lines"."credit" = 0) OR ("journal_entry_lines"."credit" > 0 AND "journal_entry_lines"."debit" = 0))
 );
 --> statement-breakpoint
+CREATE TABLE "tenant_kyc_tiers" (
+	"id" varchar(36) PRIMARY KEY NOT NULL,
+	"tenant_id" integer NOT NULL,
+	"tier" "customer_tier" NOT NULL,
+	"name" varchar(120) NOT NULL,
+	"description" text,
+	"customer_type" "customer_type",
+	"steps" jsonb DEFAULT '[]'::jsonb NOT NULL,
+	"required_documents" jsonb DEFAULT '[]'::jsonb NOT NULL,
+	"single_transaction_limit" bigint,
+	"daily_transaction_limit" bigint,
+	"monthly_transaction_limit" bigint,
+	"max_balance_limit" bigint,
+	"is_active" boolean DEFAULT true NOT NULL,
+	"created_by" varchar(36) NOT NULL,
+	"approved_by" varchar(36),
+	"deleted_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
 CREATE TABLE "liens" (
 	"id" varchar(36) PRIMARY KEY NOT NULL,
 	"account_id" varchar(36) NOT NULL,
@@ -281,7 +302,7 @@ CREATE TABLE "roles" (
 	"id" varchar(36) PRIMARY KEY NOT NULL,
 	"tenant_id" integer,
 	"name" text NOT NULL,
-	"permissions" jsonb DEFAULT '{"customer":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"product":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"account":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"transaction":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"lien":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"loan":{"view":false,"create":false,"edit":false,"deactivate":false,"disburse":false,"repay":false,"approve":false},"ledger":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"office":{"view":false,"create":false,"edit":false},"team":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"role":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"api":{"view":false,"create":false,"deactivate":false,"edit":false,"approve":false},"configuration":{"view":false,"create":false,"deactivate":false,"edit":false,"approve":false}}'::jsonb NOT NULL,
+	"permissions" jsonb DEFAULT '{"customer":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"kyc":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"product":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"account":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"transaction":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"lien":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"loan":{"view":false,"create":false,"edit":false,"deactivate":false,"disburse":false,"repay":false,"approve":false},"ledger":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"office":{"view":false,"create":false,"edit":false},"team":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"role":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"api":{"view":false,"create":false,"deactivate":false,"edit":false,"approve":false},"configuration":{"view":false,"create":false,"deactivate":false,"edit":false,"approve":false}}'::jsonb NOT NULL,
 	"status" "role_status" NOT NULL,
 	"created_by" varchar(36) NOT NULL,
 	"approved_by" varchar(36),
@@ -377,6 +398,9 @@ ALTER TABLE "journal_entries" ADD CONSTRAINT "journal_entries_office_id_offices_
 ALTER TABLE "journal_entry_lines" ADD CONSTRAINT "journal_entry_lines_tenant_id_businesses_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."businesses"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "journal_entry_lines" ADD CONSTRAINT "journal_entry_lines_journal_entry_id_journal_entries_id_fk" FOREIGN KEY ("journal_entry_id") REFERENCES "public"."journal_entries"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "journal_entry_lines" ADD CONSTRAINT "journal_entry_lines_gl_account_id_general_ledgers_id_fk" FOREIGN KEY ("gl_account_id") REFERENCES "public"."general_ledgers"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "tenant_kyc_tiers" ADD CONSTRAINT "tenant_kyc_tiers_tenant_id_businesses_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."businesses"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "tenant_kyc_tiers" ADD CONSTRAINT "tenant_kyc_tiers_created_by_users_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."users"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "tenant_kyc_tiers" ADD CONSTRAINT "tenant_kyc_tiers_approved_by_users_id_fk" FOREIGN KEY ("approved_by") REFERENCES "public"."users"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "liens" ADD CONSTRAINT "liens_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "liens" ADD CONSTRAINT "liens_tenant_id_businesses_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."businesses"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "liens" ADD CONSTRAINT "liens_created_by_users_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."users"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
@@ -424,6 +448,8 @@ CREATE INDEX "idx_journal_entries_tenant_date" ON "journal_entries" USING btree 
 CREATE INDEX "idx_journal_entries_transaction" ON "journal_entries" USING btree ("transaction_id");--> statement-breakpoint
 CREATE INDEX "idx_journal_lines_gl_account" ON "journal_entry_lines" USING btree ("gl_account_id");--> statement-breakpoint
 CREATE INDEX "idx_journal_lines_entry" ON "journal_entry_lines" USING btree ("journal_entry_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "idx_tenant_kyc_tiers_tenant_tier_type_unique" ON "tenant_kyc_tiers" USING btree ("tenant_id","tier","customer_type") WHERE "tenant_kyc_tiers"."deleted_at" is null;--> statement-breakpoint
+CREATE INDEX "idx_tenant_kyc_tiers_tenant_active" ON "tenant_kyc_tiers" USING btree ("tenant_id","is_active","deleted_at");--> statement-breakpoint
 CREATE UNIQUE INDEX "idx_liens_tenant_reference_unique" ON "liens" USING btree ("tenant_id","reference");--> statement-breakpoint
 CREATE INDEX "idx_liens_tenant_account" ON "liens" USING btree ("tenant_id","account_id");--> statement-breakpoint
 CREATE INDEX "idx_liens_tenant_status" ON "liens" USING btree ("tenant_id","status");--> statement-breakpoint

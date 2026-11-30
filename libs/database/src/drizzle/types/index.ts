@@ -71,6 +71,13 @@ export type RolePermissions = {
     deactivate: boolean;
     approve: boolean;
   };
+  [Resources.Kyc]: {
+    view: boolean;
+    create: boolean;
+    edit: boolean;
+    deactivate: boolean;
+    approve: boolean;
+  };
   [Resources.Role]: {
     view: boolean;
     create: boolean;
@@ -97,6 +104,7 @@ export type RolePermissions = {
 export const resourceLabels: Record<Resources, string> = {
   [Resources.Office]: 'Office & Branches',
   [Resources.Customer]: 'Customer Management',
+  [Resources.Kyc]: 'Customer Kyc Management',
   [Resources.Product]: 'Product Management',
   [Resources.Account]: 'Account Operations',
   [Resources.Transaction]: 'Transactions & Transfers',
@@ -169,13 +177,18 @@ export const validScopes = [
 
 export type ApiScope = (typeof validScopes)[number];
 
-export interface CustomerLoopEntries {
+export interface KycLoopEntries {
   bvn?: string;
   nin?: string;
   tin?: string;
-  nextOfKin?: string;
   rcNumber?: string;
+}
+
+export interface CustomerLoopEntries {
   title?: string;
+  nextOfKin?: string;
+  kyc?: KycLoopEntries;
+  [key: string]: unknown;
 }
 
 export interface AccountLoopEntries {

@@ -17,6 +17,7 @@ import {
   LoanSchedules,
   LoanScheduleStatus,
   LoanStatus,
+  RedisService,
   RepaymentProcessingStrategy,
   TransactionCategory,
   Transactions,
@@ -48,6 +49,7 @@ export class LoanProcessor extends BaseWorkerHost {
     private readonly backgroundProcess: BackgroundProcess,
     private readonly ledgerService: GLedgerService,
     private readonly gAccountService: GAccountService,
+    private readonly redisService: RedisService,
   ) {
     super();
   }
@@ -509,6 +511,7 @@ export class LoanProcessor extends BaseWorkerHost {
             ],
           },
           tx,
+          this.redisService,
         );
 
         await tx.insert(Transactions).values({

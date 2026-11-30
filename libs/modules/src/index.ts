@@ -1,13 +1,17 @@
 export * from './modules.module';
 export * from './modules.service';
 
-// account...
-export * from './account/account.module';
-export * from './account/account.service';
-
 // customer...
 export * from './customer/customer.module';
 export * from './customer/customer.service';
+
+// kyc...
+export * from './kyc/kyc.module';
+export * from './kyc/kyc.service';
+
+// account...
+export * from './account/account.module';
+export * from './account/account.service';
 
 // ledger...
 export * from './ledger/ledger.module';

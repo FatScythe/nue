@@ -3,14 +3,14 @@ import { Test, TestingModule } from '@nestjs/testing';
 
 import * as request from 'supertest';
 
-import { CoreServiceModule } from './../src/api-service.module';
+import { ApiServiceModule } from './../src/api-service.module';
 
 describe('CoreServiceController (e2e)', () => {
   let app: INestApplication;
 
   beforeEach(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
-      imports: [CoreServiceModule],
+      imports: [ApiServiceModule],
     }).compile();
 
     app = moduleFixture.createNestApplication();

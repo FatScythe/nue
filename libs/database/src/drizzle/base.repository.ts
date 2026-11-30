@@ -102,6 +102,7 @@ export abstract class BaseRepository<TTable extends PgTable> {
       where?: SQL;
       limit?: number;
       offset?: number;
+      orderBy?: SQL | SQL[] | ((table: TTable) => SQL | SQL[]);
       joinFn?: (query: any) => any;
     } & ({ selectFn: (table: TTable) => S } | { selectFn?: undefined }),
     tx?: DBTransaction,
@@ -109,7 +110,7 @@ export abstract class BaseRepository<TTable extends PgTable> {
     ([S] extends [never] ? TTable['_']['inferSelect'] : InferSelect<S>)[]
   > {
     const client = this.getClient(tx);
-    const { where, selectFn, limit, offset, joinFn } = options;
+    const { where, selectFn, limit, offset, orderBy, joinFn } = options;
 
     let query: any = selectFn
       ? client.select(selectFn(this.table) as any).from(this.table as any)
@@ -118,6 +119,14 @@ export abstract class BaseRepository<TTable extends PgTable> {
     if (joinFn) query = joinFn(query);
 
     if (where) query = query.where(where);
+
+    if (orderBy) {
+      const orderExprs =
+        typeof orderBy === 'function' ? orderBy(this.table) : orderBy;
+      query = query.orderBy(
+        ...(Array.isArray(orderExprs) ? orderExprs : [orderExprs]),
+      );
+    }
 
     if (typeof limit === 'number') query = query.limit(limit);
 
@@ -132,6 +141,7 @@ export abstract class BaseRepository<TTable extends PgTable> {
       where?: SQL;
       limit?: number;
       offset?: number;
+      orderBy?: SQL | SQL[] | ((table: TTable) => SQL | SQL[]);
       joinFn?: (query: any) => any;
     } & ({ selectFn: (table: TTable) => S } | { selectFn?: undefined }),
     tx?: DBTransaction,
@@ -142,14 +152,24 @@ export abstract class BaseRepository<TTable extends PgTable> {
     ]
   > {
     const client = this.getClient(tx);
-    const { where, selectFn, limit, offset, joinFn } = options;
+    const { where, selectFn, limit, offset, orderBy, joinFn } = options;
 
     let query: any = selectFn
       ? client.select(selectFn(this.table) as any).from(this.table as any)
       : client.select().from(this.table as any);
 
     if (joinFn) query = joinFn(query);
+
     if (where) query = query.where(where);
+
+    if (orderBy) {
+      const orderExprs =
+        typeof orderBy === 'function' ? orderBy(this.table) : orderBy;
+      query = query.orderBy(
+        ...(Array.isArray(orderExprs) ? orderExprs : [orderExprs]),
+      );
+    }
+
     if (typeof limit === 'number') query = query.limit(limit);
     if (typeof offset === 'number') query = query.offset(offset);
 

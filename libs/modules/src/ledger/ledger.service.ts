@@ -16,6 +16,7 @@ import {
   JournalEntryLines,
   JournalEntryStatus,
   LoanDetails,
+  RedisService,
   SavingsDetails,
   TransactionCategory,
   Transactions,
@@ -24,6 +25,7 @@ import {
 import * as schema from '@libs/database/drizzle/schemas';
 import {
   Calculator,
+  containsSpecialChars,
   CoreException,
   DATE_FORMAT,
   isNumber,
@@ -32,6 +34,7 @@ import {
 } from '@libs/common';
 
 import { GAccountService } from '../account/account.service';
+import { GKycService } from '../kyc/kyc.service';
 
 @Injectable()
 export class GLedgerService {
@@ -40,6 +43,7 @@ export class GLedgerService {
   constructor(
     private readonly calc: Calculator,
     private readonly gAccountService: GAccountService,
+    private readonly gKycService: GKycService,
   ) {}
 
   /**
@@ -79,6 +83,7 @@ export class GLedgerService {
       >;
     },
     db: DbClient,
+    redisService: RedisService,
   ) {
     const buildError = (
       code: string,
@@ -123,11 +128,12 @@ export class GLedgerService {
 
       if (
         !payload.referenceNumber ||
-        payload.referenceNumber.trim().length > 100
+        payload.referenceNumber.trim().length > 100 ||
+        containsSpecialChars(payload.referenceNumber)
       ) {
         throw buildError(
           'INVALID_REFERENCE_NUMBER',
-          'referenceNumber is required and must not exceed 100 characters',
+          'referenceNumber is required, must not contain special characters and must not exceed 100 characters',
           HttpStatus.BAD_REQUEST,
           { referenceNumber: payload.referenceNumber },
         );
@@ -439,7 +445,7 @@ export class GLedgerService {
       if (!this.calc.isEqual(creditTotalMinor, debitTotalMinor)) {
         throw buildError(
           'TRANSFER_UNBALANCED',
-          `total debits (${this.calc.toMajorStr(debitTotalMinor)}) must equal total credits (${this.calc.toMajorStr(creditTotalMinor)})`,
+          `total debits (${this.calc.toMajorStr(debitTotalMinor, this.DP)}) must equal total credits (${this.calc.toMajorStr(creditTotalMinor, this.DP)})`,
           HttpStatus.BAD_REQUEST,
           { debitTotalMinor, creditTotalMinor },
         );
@@ -675,7 +681,7 @@ export class GLedgerService {
         if (inactiveGlLabels.length > 0) {
           throw buildError(
             'GL_ACCOUNT_INACTIVE',
-            `inactive GL account identifier(s): ${missingGlLabels.slice(0, 5).join(', ')}`,
+            `inactive GL account identifier(s): ${inactiveGlLabels.slice(0, 5).join(', ')}`,
             HttpStatus.BAD_REQUEST,
             {
               glAccountIds: inactiveGlLabels,
@@ -687,7 +693,7 @@ export class GLedgerService {
         if (indirectBookingGlLabels.length > 0) {
           throw buildError(
             'GL_ACCOUNT_DIRECT_BOOKING_NOT_ALLOWED',
-            `direct booking not allowed for GL account identifier(s): ${missingGlLabels.slice(0, 5).join(', ')}`,
+            `direct booking not allowed for GL account identifier(s): ${indirectBookingGlLabels.slice(0, 5).join(', ')}`,
             HttpStatus.BAD_REQUEST,
             {
               glAccountIds: indirectBookingGlLabels,
@@ -739,6 +745,27 @@ export class GLedgerService {
 
           const isDebitLeg =
             effectiveExtractedPayload.debitAccountRefs.has(key);
+
+          await this.gKycService.checkCustomerLimits(
+            {
+              accountId: account.id,
+              amountMajor: isDebitLeg
+                ? this.calc.toMajorStr(
+                    this.calc.add(amountMinor, feeAmountMinor),
+                  )
+                : this.calc.toMajorStr(amountMinor),
+              customerId: account.customerId,
+              direction: isDebitLeg ? 'debit' : 'credit',
+              tenantId,
+              accountBookBalanceMajor: this.calc.toMajorStr(
+                account.bookBalance,
+              ),
+              referenceDate: transactionAt,
+            },
+            db,
+            redisService,
+            this.calc,
+          );
 
           const { product, loanDetails, savingsDetails } =
             await this.gAccountService.resolveAccountDetailsWithConfig({
@@ -877,15 +904,23 @@ export class GLedgerService {
           ) {
             throw buildError(
               'INSUFFICIENT_BALANCE',
-              `insufficient balance for debit account: ${account.id}, amount to be debitted: ${this.calc.toMajorStr(amountMinor)}, available account balance: ${this.calc.toMajorStr(availableBalance)}, account book balance: ${this.calc.toMajorStr(account.bookBalance)}`,
+              `insufficient balance for debit account: ${account.id}, amount to be debited: ${this.calc.toMajorStr(amountMinor, this.DP)}, available account balance: ${this.calc.toMajorStr(availableBalance, this.DP)}, account book balance: ${this.calc.toMajorStr(account.bookBalance, this.DP)}`,
               HttpStatus.BAD_REQUEST,
               {
                 accountId: account.id,
-                requiredAmount: totalDebitAmount,
-                transferAmount: this.calc.toMajorStr(amountMinor),
-                feeAmount: isFeeDebit ? feeAmountMajor : '0',
-                availableBalance,
-                overdraftLimitMinor,
+                requiredAmount: this.calc.toMajorStr(totalDebitAmount, this.DP),
+                transferAmount: this.calc.toMajorStr(amountMinor, this.DP),
+                feeAmount: isFeeDebit
+                  ? this.calc.toMajorStr(feeAmountMinor, this.DP)
+                  : '0',
+                availableBalance: this.calc.toMajorStr(
+                  availableBalance,
+                  this.DP,
+                ),
+                overdraftLimit: this.calc.toMajorStr(
+                  overdraftLimitMinor,
+                  this.DP,
+                ),
               },
             );
           }
@@ -1065,15 +1100,11 @@ export class GLedgerService {
             .returning();
 
         return {
-          result: {
-            journalId: journal.id,
-            transactionId,
-            status: TransactionStatus.Successful,
-          },
-          errorCode: null,
-          error: null,
-          details: null,
-          httpStatus: HttpStatus.CREATED,
+          journalId: journal.id,
+          transactionId,
+          status: TransactionStatus.Successful,
+          reference: payload.referenceNumber,
+          postedAt: transactionAt,
         };
       };
 
@@ -1083,27 +1114,30 @@ export class GLedgerService {
       }
 
       return await dbClient.transaction(async (tx) => executeTransfer(tx));
-    } catch (error: CoreException | unknown) {
-      const err = error as CoreException & {
+    } catch (error: unknown) {
+      if (error instanceof CoreException) {
+        throw error;
+      }
+
+      const err = error as {
+        code?: string;
+        message?: string;
+        details?: Record<string, unknown>;
+        httpStatus?: HttpStatus;
         cause?: {
           code?: string;
-          layer?: string;
-          module?: string;
           details?: Record<string, unknown>;
         };
       };
-      const errorCode = err?.code || err?.cause?.code || 'TRANSFER_FAILED';
-      const errorMessage = err?.message || 'unable to complete operation';
-      const errorDetails = err.details || err?.cause?.details || null;
-      const httpStatus = err.httpStatus || HttpStatus.INTERNAL_SERVER_ERROR;
 
-      return {
-        result: null,
-        errorCode,
-        error: errorMessage,
-        details: errorDetails,
-        httpStatus,
-      };
+      throw new CoreException({
+        code: err?.code || err?.cause?.code || 'TRANSFER_FAILED',
+        message: err?.message || 'unable to complete operation',
+        layer: 'LIB',
+        httpStatus: err?.httpStatus || HttpStatus.INTERNAL_SERVER_ERROR,
+        module: 'LEDGER',
+        details: err?.details || err?.cause?.details || undefined,
+      });
     }
   }
 }

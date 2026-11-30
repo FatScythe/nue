@@ -22,11 +22,7 @@ import { CustomerLoopEntries } from '@libs/database/drizzle/types';
 import { Businesses } from './business';
 import { Offices } from './office';
 import { Users } from './user';
-
-export const customerTypeEnum = pgEnum(
-  'customer_type',
-  Object.values(CustomerType) as [string, ...string[]],
-);
+import { customerTierEnum, customerTypeEnum } from './utils';
 
 export const customerStatusEnum = pgEnum(
   'customer_status',
@@ -36,11 +32,6 @@ export const customerStatusEnum = pgEnum(
 export const customerGenderEnum = pgEnum(
   'customer_gender',
   Object.values(CustomerGender) as [string, ...string[]],
-);
-
-export const customerTierEnum = pgEnum(
-  'customer_tier',
-  Object.values(CustomerTier) as [string, ...string[]],
 );
 
 export const Customers = pgTable(

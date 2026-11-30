@@ -261,7 +261,7 @@ export class AccountService {
             tenantId: user.tenantId!,
             userId: user.id,
           },
-          { throwApiError: true, dbTrnx: tx },
+          { dbTrnx: tx },
         );
 
         // update customer account book balance with the opening deposit...

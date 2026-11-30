@@ -10,6 +10,7 @@ export enum Resources {
 
   // portal specific
   Team = 'team',
+  Kyc = 'kyc',
   Api = 'api',
   Role = 'role',
   Configuration = 'configuration',

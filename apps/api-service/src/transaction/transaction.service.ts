@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 
 import { plainToInstance } from 'class-transformer';
 import { and, eq } from 'drizzle-orm';
@@ -7,11 +7,11 @@ import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import {
   AccountProductType,
   Accounts,
-  DATABASE_CONNECTION,
   GeneralLedgerRepository,
   GeneralLedgers,
   GlStatus,
   LoanDetails,
+  RedisService,
   SavingsDetails,
   TransactionRepository,
 } from '@libs/database';
@@ -34,14 +34,17 @@ export class TransactionService {
   private readonly DP = 2;
 
   constructor(
-    @Inject(DATABASE_CONNECTION)
-    private readonly db: NodePgDatabase<typeof schema>,
     private readonly transactionRepo: TransactionRepository,
     private readonly generalLedgerRepo: GeneralLedgerRepository,
     private readonly calc: Calculator,
     private readonly gLedgerService: GLedgerService,
     private readonly gAccountService: GAccountService,
+    private readonly redisService: RedisService,
   ) {}
+
+  private get db() {
+    return this.transactionRepo.dbClient;
+  }
 
   /**
    * Executes a multi-leg double-entry general ledger and account transfer.
@@ -52,20 +55,14 @@ export class TransactionService {
   async postMultiLegTransfer(
     payload: TransferPayload,
     context: { userId: string; officeId: number; tenantId: number },
-    opts?: { throwApiError?: boolean; dbTrnx?: NodePgDatabase<typeof schema> },
+    opts?: { dbTrnx?: NodePgDatabase<typeof schema> },
   ) {
     const response = await this.gLedgerService.postMultiLegTransfer(
       payload,
       context,
       opts?.dbTrnx || this.db,
+      this.redisService,
     );
-
-    if (!response.result && opts?.throwApiError) {
-      throw new ApiException(ApiErrorCode.BadRequest, response.error, {
-        error_code: response.errorCode,
-        cause: response.details,
-      });
-    }
 
     return response;
   }
@@ -152,7 +149,7 @@ export class TransactionService {
       }
     }
 
-    const { result } = await this.postMultiLegTransfer(
+    const { transactionId, journalId } = await this.postMultiLegTransfer(
       {
         comments:
           dto.narration ||
@@ -164,14 +161,13 @@ export class TransactionService {
         ...(feeGlId && { fee: { amountMajor: feeAmountMajor, glId: feeGlId } }),
       },
       { officeId: senderAcc.officeId, tenantId: senderAcc.tenantId, userId },
-      { throwApiError: true },
     );
 
     return {
       message: 'transfer completed successfully',
       data: plainToInstance(TransferResp, {
-        transactionId: result?.transactionId,
-        journalId: result?.journalId,
+        transactionId,
+        journalId,
       }),
     };
   }
@@ -261,7 +257,7 @@ export class TransactionService {
       dto.narration || `gl transfer for account ${account.id}`
     ).toLowerCase();
 
-    const { result } = await this.postMultiLegTransfer(
+    const { journalId, transactionId } = await this.postMultiLegTransfer(
       {
         comments,
         credits: isAccountToGl
@@ -275,14 +271,13 @@ export class TransactionService {
         referenceNumber: dto.reference,
       },
       { officeId: account.officeId, tenantId: account.tenantId, userId },
-      { throwApiError: true },
     );
 
     return {
       message: 'transfer completed successfully',
       data: plainToInstance(TransferResp, {
-        journalId: result?.journalId,
-        transactionId: result?.transactionId,
+        journalId,
+        transactionId,
       }),
     };
   }

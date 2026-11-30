@@ -8,9 +8,10 @@ import { UserModule } from './user/user.module';
 import { RoleModule } from './role/role.module';
 import { CustomerModule } from './customer/customer.module';
 import { AccountProductModule } from './account-product/account-product.module';
+import { KycModule } from './kyc/kyc.module';
 
 @Module({
-  imports: [PConfigModule, AuthModule, UserModule, RoleModule, CustomerModule, AccountProductModule],
+  imports: [PConfigModule, AuthModule, UserModule, RoleModule, CustomerModule, AccountProductModule, KycModule],
   controllers: [PortalServiceController],
   providers: [PortalService],
 })

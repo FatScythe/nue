@@ -2,7 +2,11 @@ import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 
-import { DatabaseModule, MongoDatabaseModule } from '@libs/database';
+import {
+  DatabaseModule,
+  MongoDatabaseModule,
+  RedisModule,
+} from '@libs/database';
 import { CalculatorModule } from '@libs/common';
 import { GAccountModule, GLedgerModule } from '@libs/modules';
 import {
@@ -29,6 +33,7 @@ import { WorkerService } from './worker-service.service';
     WConfigModule,
     DatabaseModule,
     MongoDatabaseModule,
+    RedisModule,
     CalculatorModule,
     BackgroundProcessModule,
     EmailModule,

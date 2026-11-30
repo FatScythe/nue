@@ -5,6 +5,7 @@ export * from './customer';
 export * from './general_ledger';
 export * from './journal_entry';
 export * from './journal_entry_line';
+export * from './kyc_tier';
 export * from './lien';
 export * from './loan_detail';
 export * from './loan_schedule';
