@@ -10,10 +10,17 @@ import * as schema from '@libs/database/drizzle/schemas';
 import {
   Accounts,
   Customers,
+  KycStepInputType,
   KycTiers,
   Transactions,
 } from '@libs/database/drizzle/schemas';
-import { Calculator, CoreException, isDefined, isNumber } from '@libs/common';
+import {
+  Calculator,
+  CoreException,
+  isDefined,
+  isNumber,
+  toCamelCase,
+} from '@libs/common';
 
 export interface CheckCustomerLimitsParams {
   tenantId: number;
@@ -27,21 +34,46 @@ export interface CheckCustomerLimitsParams {
   referenceDate?: Date;
 }
 
+export interface ValidateTierRequirementsInput {
+  tenantId: number;
+  targetTier: CustomerTier;
+  customer: Pick<
+    typeof Customers.$inferSelect,
+    'type' | 'documents' | 'metadata'
+  >;
+  tx: DbClient;
+  redisService: RedisService | null;
+}
+
 export type TenantKycTierItem = typeof KycTiers.$inferSelect;
+
+export const TIER_RANK: Record<CustomerTier, number> = {
+  [CustomerTier.TierZero]: 0,
+  [CustomerTier.TierOne]: 1,
+  [CustomerTier.TierTwo]: 2,
+  [CustomerTier.TierThree]: 3,
+};
 
 @Injectable()
 export class GKycService {
-  private throwLimitError(
-    code: string,
-    message: string,
-    details?: Record<string, unknown>,
-  ): never {
+  private throwError(data: {
+    code: string;
+    message: string;
+    httpStatus?: HttpStatus;
+    details?: Record<string, unknown>;
+  }): never {
+    const {
+      code,
+      message,
+      httpStatus = HttpStatus.BAD_REQUEST,
+      details,
+    } = data;
     throw new CoreException({
       code,
       message,
       layer: 'LIB',
       module: 'KYC',
-      httpStatus: HttpStatus.BAD_REQUEST,
+      httpStatus,
       details,
     });
   }
@@ -91,11 +123,12 @@ export class GKycService {
       .limit(1);
 
     if (!customer) {
-      this.throwLimitError(
-        'KYC_CUSTOMER_NOT_FOUND',
-        `Customer ${customerId} not found`,
-        { customerId },
-      );
+      this.throwError({
+        code: 'KYC_CUSTOMER_NOT_FOUND',
+        message: `customer ${customerId} not found`,
+        httpStatus: HttpStatus.NOT_FOUND,
+        details: { customerId },
+      });
     }
 
     const tierConfig = await this.getTenantKycTierByLevel(
@@ -114,10 +147,10 @@ export class GKycService {
       tierConfig.singleTransactionLimit !== null &&
       amountMinor > tierConfig.singleTransactionLimit
     ) {
-      this.throwLimitError(
-        'SINGLE_TRANSACTION_LIMIT_EXCEEDED',
-        `Amount exceeds single transaction limit for ${customer.tier}`,
-        {
+      this.throwError({
+        code: 'SINGLE_TRANSACTION_LIMIT_EXCEEDED',
+        message: `Amount exceeds single transaction limit for ${customer.tier}`,
+        details: {
           tier: customer.tier,
           amount: calc.toMajorStr(amountMinor, this.DP),
           singleTransactionLimit: calc.toMajorStr(
@@ -125,7 +158,7 @@ export class GKycService {
             this.DP,
           ),
         },
-      );
+      });
     }
 
     // max balance limit (credit)...
@@ -160,10 +193,10 @@ export class GKycService {
         );
 
         if (projectedBalanceMinor > tierConfig.maxBalanceLimit) {
-          this.throwLimitError(
-            'MAX_BALANCE_LIMIT_EXCEEDED',
-            `Transaction would exceed maximum balance limit for ${customer.tier}`,
-            {
+          this.throwError({
+            code: 'MAX_BALANCE_LIMIT_EXCEEDED',
+            message: `Transaction would exceed maximum balance limit for ${customer.tier}`,
+            details: {
               tier: customer.tier,
               projectedBalance: calc.toMajorStr(projectedBalanceMinor, this.DP),
               maxBalanceLimit: calc.toMajorStr(
@@ -171,7 +204,7 @@ export class GKycService {
                 this.DP,
               ),
             },
-          );
+          });
         }
       }
     }
@@ -207,10 +240,10 @@ export class GKycService {
         );
 
         if (projectedDailyMinor > tierConfig.dailyTransactionLimit) {
-          this.throwLimitError(
-            'DAILY_TRANSACTION_LIMIT_EXCEEDED',
-            `Amount exceeds daily transaction limit for ${customer.tier}`,
-            {
+          this.throwError({
+            code: 'DAILY_TRANSACTION_LIMIT_EXCEEDED',
+            message: `Amount exceeds daily transaction limit for ${customer.tier}`,
+            details: {
               tier: customer.tier,
               dailySpent: calc.toMajorStr(dailySpentMinor, this.DP),
               amount: calc.toMajorStr(amountMinor, this.DP),
@@ -219,7 +252,7 @@ export class GKycService {
                 this.DP,
               ),
             },
-          );
+          });
         }
       }
 
@@ -243,10 +276,10 @@ export class GKycService {
         );
 
         if (projectedMonthlyMinor > tierConfig.monthlyTransactionLimit) {
-          this.throwLimitError(
-            'MONTHLY_TRANSACTION_LIMIT_EXCEEDED',
-            `Amount exceeds monthly transaction limit for ${customer.tier}`,
-            {
+          this.throwError({
+            code: 'MONTHLY_TRANSACTION_LIMIT_EXCEEDED',
+            message: `Amount exceeds monthly transaction limit for ${customer.tier}`,
+            details: {
               tier: customer.tier,
               monthlySpent: calc.toMajorStr(monthlySpentMinor, this.DP),
               amount: calc.toMajorStr(amountMinor, this.DP),
@@ -255,7 +288,7 @@ export class GKycService {
                 this.DP,
               ),
             },
-          );
+          });
         }
       }
     }
@@ -490,5 +523,143 @@ export class GKycService {
     }
 
     return this.getTenantKycTiers(tenantId, db, redisService, ttlSeconds);
+  }
+
+  async validateTierRequirements({
+    tenantId,
+    targetTier,
+    customer,
+    tx,
+    redisService,
+  }: ValidateTierRequirementsInput): Promise<void> {
+    const tierConfig = await this.getTenantKycTierByLevel(
+      tenantId,
+      targetTier,
+      customer.type,
+      tx,
+      redisService,
+    );
+
+    if (!tierConfig) {
+      this.throwError({
+        message: `No active KYC tier config found for tier ${targetTier}`,
+        code: 'KYC_TIER_CONFIG_NOT_FOUND',
+        httpStatus: HttpStatus.NOT_FOUND,
+        details: { targetTier, customerType: customer.type },
+      });
+    }
+
+    const uploadedDocs = new Set(
+      (customer.documents ?? []).map((d) => d.type.trim().toUpperCase()),
+    );
+    const missingDocs = (tierConfig.requiredDocuments ?? []).filter(
+      (doc) => !uploadedDocs.has(doc.trim().toUpperCase()),
+    );
+
+    if (missingDocs.length > 0) {
+      this.throwError({
+        message: `Missing required documents: ${missingDocs.join(', ')}`,
+        code: 'KYC_MISSING_REQUIRED_DOCUMENTS',
+        httpStatus: HttpStatus.BAD_REQUEST,
+        details: { missingDocs },
+      });
+    }
+
+    const currentMetadata = customer.metadata ?? {};
+    const combinedValues: Record<string, unknown> = {
+      ...currentMetadata,
+      ...(currentMetadata.kyc ?? {}),
+    };
+
+    const sortedSteps = [...(tierConfig.steps ?? [])].sort(
+      (a, b) => a.order - b.order,
+    );
+
+    const invalidOrMissingSteps: Array<{
+      code: string;
+      label: string;
+      expectedType?: KycStepInputType;
+    }> = [];
+
+    for (const step of sortedSteps) {
+      if (!step.required) continue;
+
+      const value = this.resolveStepValue(step.code, combinedValues);
+      if (!this.isValidStepValue(value, step.inputType)) {
+        invalidOrMissingSteps.push({
+          code: step.code,
+          label: step.label,
+          expectedType: step.inputType,
+        });
+      }
+    }
+
+    if (invalidOrMissingSteps.length > 0) {
+      this.throwError({
+        message: `Missing or invalid required KYC steps: ${invalidOrMissingSteps.map((s) => s.code).join(', ')}`,
+        code: 'KYC_INVALID_OR_MISSING_STEPS',
+        httpStatus: HttpStatus.BAD_REQUEST,
+        details: { invalidOrMissingSteps },
+      });
+    }
+  }
+
+  private isValidStepValue(
+    value: unknown,
+
+    inputType?: KycStepInputType,
+  ): boolean {
+    if (value === null || value === undefined) return false;
+
+    switch (inputType) {
+      case 'string':
+        return typeof value === 'string' && value.trim().length > 0;
+
+      case 'date': {
+        if (typeof value !== 'string' || !value.trim()) return false;
+
+        return !Number.isNaN(Date.parse(value));
+      }
+
+      case 'url': {
+        if (typeof value !== 'string' || !value.trim()) return false;
+
+        try {
+          new URL(value);
+
+          return true;
+        } catch {
+          return false;
+        }
+      }
+
+      case 'object':
+        return (
+          typeof value === 'object' &&
+          !Array.isArray(value) &&
+          Object.keys(value as Record<string, unknown>).length > 0
+        );
+
+      default:
+        if (typeof value === 'string') return value.trim().length > 0;
+
+        if (typeof value === 'object') return Object.keys(value).length > 0;
+
+        return Boolean(value);
+    }
+  }
+
+  private resolveStepValue(
+    stepCode: string,
+
+    sources: Record<string, unknown>,
+  ): unknown {
+    if (sources[stepCode] !== undefined) {
+      return sources[stepCode];
+    }
+
+    const camelKey = toCamelCase(stepCode);
+
+    return sources[camelKey];
   }
 }
