@@ -5,14 +5,21 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  Patch,
   Post,
   Query,
 } from '@nestjs/common';
 import { ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
 
-// libs...
 import { Resources } from '@libs/database';
+// libs...
 import { ParseUUID, type CoreReqUser } from '@libs/common';
+import {
+  ChangeCustomerTierDto,
+  CreateCustomerDto,
+  GetCustomersQueryDto,
+  UpdateCustomerDto,
+} from '@libs/common/dto';
 
 import {
   ApiSuccessResponseData,
@@ -20,11 +27,10 @@ import {
   Permissions,
   Scope,
 } from '../common/decorator';
+import { GenericRespDto } from '../common/dto';
 import { CustomerService } from './customer.service';
 import {
-  CreateCustomerDto,
   CreateCustomerRespDto,
-  GetCustomersQueryDto,
   GetCustomerWithAccountsResponseDto,
   GetSingleCustomerResponseDto,
   PaginatedCustomersResponseDto,
@@ -95,5 +101,72 @@ export class CustomerController {
     @GetUser() user: CoreReqUser,
   ): Promise<GetSingleCustomerResponseDto> {
     return this.customerService.getSingleCustomer(customerId, user);
+  }
+
+  @Permissions('customer:update')
+  @Patch('/:id')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Update a single customer profile' })
+  @ApiSuccessResponseData(GenericRespDto, {
+    status: HttpStatus.OK,
+    description: 'Customer profile updated successfully',
+  })
+  updateCustomerProfile(
+    @Param('id', ParseUUID) customerId: string,
+    @GetUser() user: CoreReqUser,
+    @Body() dto: UpdateCustomerDto,
+  ): Promise<GenericRespDto> {
+    return this.customerService.updateCustomer({ customerId, user, dto });
+  }
+
+  @Permissions('customer:update')
+  @Post('/:id/activate')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Activate a customer profile' })
+  @ApiSuccessResponseData(GenericRespDto, {
+    status: HttpStatus.OK,
+    description: 'Customer retrieved successfully',
+  })
+  activateCustomerProfile(
+    @Param('id', ParseUUID) customerId: string,
+    @GetUser() user: CoreReqUser,
+  ): Promise<GenericRespDto> {
+    return this.customerService.activateCustomer(customerId, user);
+  }
+
+  @Permissions('customer:update')
+  @Post('/:id/tier/upgrade')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Upgrade a customer tier' })
+  @ApiSuccessResponseData(GenericRespDto, {
+    status: HttpStatus.OK,
+    description: 'Customer upgraded to tier 1',
+  })
+  upgradeCustomer(
+    @Param('id', ParseUUID) customerId: string,
+    @Body() dto: ChangeCustomerTierDto,
+    @GetUser() user: CoreReqUser,
+  ): Promise<GenericRespDto> {
+    return this.customerService.upgradeCustomerTier({ customerId, dto, user });
+  }
+
+  @Permissions('customer:update')
+  @Post('/:id/tier/upgrade')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Downgrade a customer tier' })
+  @ApiSuccessResponseData(GenericRespDto, {
+    status: HttpStatus.OK,
+    description: 'Customer downgraded to tier 1',
+  })
+  downgradeCustomer(
+    @Param('id', ParseUUID) customerId: string,
+    @Body() dto: ChangeCustomerTierDto,
+    @GetUser() user: CoreReqUser,
+  ): Promise<GenericRespDto> {
+    return this.customerService.downgradeCustomerTier({
+      customerId,
+      dto,
+      user,
+    });
   }
 }

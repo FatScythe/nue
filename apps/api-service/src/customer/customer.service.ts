@@ -1,8 +1,7 @@
-import { HttpStatus, Inject, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable } from '@nestjs/common';
 
 import { plainToInstance } from 'class-transformer';
 import { and, eq, ilike, isNull, or, SQL } from 'drizzle-orm';
-import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import moment from 'moment';
 
 import {
@@ -13,18 +12,14 @@ import {
   CustomerRepository,
   CustomerStatus,
   CustomerType,
-  GeneralLedgerRepository,
   GeneralLedgers,
   GlStatus,
+  RedisService,
 } from '@libs/database';
-import { DATABASE_CONNECTION } from '@libs/database/drizzle/drizzle.provider';
-import * as schema from '@libs/database/drizzle/schemas';
 import {
   AccountProducts,
   Accounts,
   Customers,
-  Offices,
-  SavingsDetails,
   Users,
 } from '@libs/database/drizzle/schemas';
 import {
@@ -33,16 +28,22 @@ import {
   CoreReqUser,
   DATE_FORMAT,
 } from '@libs/common';
-import { GAccountService } from '@libs/modules';
+import {
+  ChangeCustomerTierDto,
+  CreateCustomerDto,
+  GetCustomersQueryDto,
+  UpdateCustomerDto,
+} from '@libs/common/dto';
+import { GAccountService, GCustomerService, GKycService } from '@libs/modules';
 
-import { AccountService } from '../account/account.service';
+import { GenericRespDto } from '../common/dto';
 import { ApiErrorCode } from '../common/enums';
 import { ApiException } from '../common/exception';
+import { TransactionService } from '../transaction/transaction.service';
 import {
   AccountResponseDto,
-  CreateCustomerDto,
+  ActivateCustomerResponseDto,
   CreateCustomerRespDto,
-  GetCustomersQueryDto,
   GetCustomerWithAccountsResponseDto,
   GetSingleCustomerResponseDto,
   PaginatedCustomersResponseDto,
@@ -53,14 +54,18 @@ export class CustomerService {
   private readonly DP = 2;
 
   constructor(
-    @Inject(DATABASE_CONNECTION)
-    private readonly db: NodePgDatabase<typeof schema>,
     private readonly customerRepo: CustomerRepository,
-    private readonly generalLedgerRepo: GeneralLedgerRepository,
-    private readonly accountService: AccountService,
     private readonly calc: Calculator,
     private readonly gAccountService: GAccountService,
+    private readonly gCustomerService: GCustomerService,
+    private readonly transactionService: TransactionService,
+    private readonly gKycService: GKycService,
+    private readonly redisService: RedisService,
   ) {}
+
+  private get db() {
+    return this.customerRepo.dbClient;
+  }
 
   async createCustomer(
     dto: CreateCustomerDto,
@@ -68,52 +73,23 @@ export class CustomerService {
   ): Promise<CreateCustomerRespDto> {
     const dbClient = this.db;
     const tenantId = user.tenantId!;
-
-    // we check if the office belongs to the tenant...
-    const office = await dbClient.query.Offices.findFirst({
-      where: and(eq(Offices.id, dto.officeId), eq(Offices.tenantId, tenantId)),
-      columns: { id: true },
-    });
-
-    if (!office) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'invalid office identifier',
-        { error_code: 'CC0001' },
-      );
-    }
-
-    const normalizedEmailAddress = dto.emailAddress?.trim()?.toLowerCase();
-    const customerExist = await this.customerRepo.exists(
-      and(
-        eq(Customers.emailAddress, normalizedEmailAddress),
-        eq(Customers.tenantId, tenantId),
-      ),
-    );
-
-    if (customerExist)
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'customer with email already exist',
-        { error_code: 'CC0004' },
-      );
+    const userId = user.id;
 
     let customerId: string | null = null;
     let savingsId: string | null = null;
 
     /*
-     * the req. might need us to create a savings account
-     * w/ the customer creation, so we follow the all or nothing strategy (atomicity)
+     * customer and optional initial savings account must succeed or fail together...
      */
-
     await dbClient.transaction(async (tx) => {
-      // create customer...
-      const customer = await this.customerRepo.create(
+      const txClient = tx;
+
+      const createdCustomer = await this.gCustomerService.createCustomerRecord(
         {
           tenantId,
           officeId: dto.officeId,
-          createdBy: user.id,
-          emailAddress: normalizedEmailAddress,
+          userId,
+          emailAddress: dto.emailAddress,
           phoneNumber: dto.phoneNumber,
           street: dto.street,
           state: dto.state,
@@ -121,12 +97,13 @@ export class CustomerService {
           country: dto.country,
           type: dto.type,
           tier: dto.tierLevel,
+          status: dto.activateCustomer
+            ? CustomerStatus.Active
+            : CustomerStatus.PendingVerification,
           ...(dto.externalId && { externalId: dto.externalId }),
-          ...(dto.activateCustomer && { status: CustomerStatus.Active }),
           ...(dto.createdDate && {
             createdAt: moment(dto.createdDate).toDate(),
           }),
-
           ...(dto.type === CustomerType.Individual && {
             firstName: dto.firstName,
             lastName: dto.lastName,
@@ -134,7 +111,6 @@ export class CustomerService {
             gender: dto.gender,
             dateOfBirth: dto.dateOfBirth,
           }),
-
           ...(dto.type === CustomerType.Corporate && {
             businessName: dto.businessName,
             dateOfIncorporation: dto.dateOfIncorporation,
@@ -144,90 +120,79 @@ export class CustomerService {
         tx,
       );
 
-      if (!customer)
-        throw new ApiException(
-          ApiErrorCode.InternalServerError,
-          'unable to create customer',
-          { error_code: 'CC0005' },
-          HttpStatus.INTERNAL_SERVER_ERROR,
-        );
-
-      customerId = customer.id;
+      customerId = createdCustomer.id;
 
       if (dto.createSavingsAccount && dto.savingsAccountProductId) {
-        const openingBalanceGlCode = dto.cashGlCode;
         let cashGlId: string | null = null;
 
-        if (openingBalanceGlCode) {
-          const glAccount = await this.generalLedgerRepo.findOne({
-            where: and(
-              eq(GeneralLedgers.code, openingBalanceGlCode),
-              eq(GeneralLedgers.tenantId, tenantId),
-              isNull(GeneralLedgers.deletedAt),
-            ),
-            selectFn: (glTable) => ({
-              id: glTable.id,
-              code: glTable.code,
-              status: glTable.status,
-            }),
-          });
+        if (dto.cashGlCode) {
+          const [glAccount] = await txClient
+            .select({
+              id: GeneralLedgers.id,
+              code: GeneralLedgers.code,
+              status: GeneralLedgers.status,
+            })
+            .from(GeneralLedgers)
+            .where(
+              and(
+                eq(GeneralLedgers.code, dto.cashGlCode),
+                eq(GeneralLedgers.tenantId, tenantId),
+                isNull(GeneralLedgers.deletedAt),
+              ),
+            )
+            .limit(1);
 
-          cashGlId = glAccount?.id || null;
-
-          if (glAccount && glAccount.status !== GlStatus.Active)
-            throw new ApiException(
-              ApiErrorCode.BadRequest,
-              'inactive opening balance gl',
-              {
-                error_code: 'CC0008',
-              },
-            );
-        }
-
-        if (openingBalanceGlCode) {
-          if (!cashGlId)
+          if (!glAccount) {
             throw new ApiException(
               ApiErrorCode.BadRequest,
               'invalid opening balance gl code',
-              {
-                error_code: 'CC0009',
-              },
+              { error_code: 'CC001' },
             );
+          }
+
+          if (glAccount.status !== GlStatus.Active) {
+            throw new ApiException(
+              ApiErrorCode.BadRequest,
+              'inactive opening balance gl',
+              { error_code: 'CC002' },
+            );
+          }
+
+          cashGlId = glAccount.id;
         }
 
-        const effectiveAccountName =
-          customer.type === CustomerType.Individual
-            ? `${customer.firstName} ${customer.lastName}`.trim()
-            : customer.businessName!;
-
-        const savingsProduct = await dbClient.query.AccountProducts.findFirst({
-          where: and(
-            eq(AccountProducts.id, dto.savingsAccountProductId),
-            eq(AccountProducts.tenantId, tenantId),
-          ),
-        });
+        const [savingsProduct] = await txClient
+          .select()
+          .from(AccountProducts)
+          .where(
+            and(
+              eq(AccountProducts.id, dto.savingsAccountProductId),
+              eq(AccountProducts.tenantId, tenantId),
+            ),
+          )
+          .limit(1);
 
         if (!savingsProduct) {
           throw new ApiException(
             ApiErrorCode.BadRequest,
             'invalid account product id',
-            { error_code: 'CC0010' },
+            { error_code: 'CC003' },
           );
         }
 
         if (savingsProduct.type !== AccountProductType.Savings) {
           throw new ApiException(
             ApiErrorCode.BadRequest,
-            'selected product is not a savings account product',
-            { error_code: 'CC0011' },
+            'account product is not a savings product',
+            { error_code: 'CC004' },
           );
         }
 
         if (savingsProduct.status !== AccountProductStatus.Active) {
           throw new ApiException(
             ApiErrorCode.BadRequest,
-            'selected savings product is not active',
-            { error_code: 'CC0012' },
+            'savings product is not active',
+            { error_code: 'CC005' },
           );
         }
 
@@ -235,9 +200,14 @@ export class CustomerService {
           throw new ApiException(
             ApiErrorCode.InternalServerError,
             'account product is missing a control GL account mapping',
-            { error_code: 'CC0013' },
+            { error_code: 'CC006' },
           );
         }
+
+        const effectiveAccountName =
+          createdCustomer.type === CustomerType.Individual
+            ? `${createdCustomer.firstName ?? ''} ${createdCustomer.lastName ?? ''}`.trim()
+            : createdCustomer.businessName!;
 
         const savingsDetailsInput = {
           withdrawalCountThisMonth: 0,
@@ -247,46 +217,88 @@ export class CustomerService {
           lockPeriodEnd: null,
         };
 
-        const accountResult = await this.accountService.createAccountRecord(
+        const {
+          account,
+          accountNumber,
+          accountProduct,
+          savingsDetails,
+          hasOpeningBalance,
+          openingCashGlId,
+          openingBalanceMajor,
+          openingBalanceReference,
+          transactionDate,
+        } = await this.gAccountService.createAccountRecord(
           {
-            customerId: customer.id,
+            customerId: createdCustomer.id,
             productId: dto.savingsAccountProductId,
             productType: AccountProductType.Savings,
             accountName: effectiveAccountName,
             openingBalanceMajor: dto.openingBalance || '0',
             openingCashGlId: cashGlId,
             officeId: dto.officeId,
-            userId: user.id,
+            userId,
             tenantId,
-            ...(savingsProduct ? { product: savingsProduct } : {}),
+            isProductChecked: true,
+            product: savingsProduct,
             savingsDetailsInput,
             ...(dto.createdDate && {
               createdAt: moment(dto.createdDate).toDate(),
             }),
-            ...(dto.activateCustomer && { status: AccountStatus.Active }),
+            status: dto.activateCustomer
+              ? AccountStatus.Active
+              : AccountStatus.Pending,
           },
           tx,
         );
 
-        if (!accountResult.savingsDetails) {
-          await tx.insert(SavingsDetails).values({
-            accountId: accountResult.accountId,
-            tenantId: user.tenantId!,
-            ...savingsDetailsInput,
-          });
+        if (hasOpeningBalance && openingCashGlId) {
+          const resolvedDetails = [...(savingsDetails ? [savingsDetails] : [])];
+
+          // handle opening balance posting via multi-leg ledger transfer...
+
+          await this.transactionService.postMultiLegTransfer(
+            {
+              comments: `Initial opening balance deposit for account ${accountNumber}`,
+              credits: [
+                {
+                  accountId: account.id,
+                  amountMajor: openingBalanceMajor!,
+                },
+              ],
+              debits: [
+                {
+                  glAccountId: openingCashGlId,
+                  amountMajor: openingBalanceMajor!,
+                },
+              ],
+              referenceNumber: openingBalanceReference,
+              transactionDate: moment(transactionDate).format(DATE_FORMAT),
+            },
+            {
+              officeId: Number(account.officeId),
+              tenantId: tenantId,
+              userId,
+              ...(accountProduct ? { accountProducts: [accountProduct] } : {}),
+              ...(resolvedDetails.length > 0
+                ? { accountDetails: resolvedDetails }
+                : {}),
+            },
+            { dbTrnx: dbClient },
+          );
         }
 
-        savingsId = accountResult.accountId;
+        savingsId = account.id;
       }
     });
 
-    if (!customerId)
+    if (!customerId) {
       throw new ApiException(
         ApiErrorCode.InternalServerError,
         'unable to create customer',
-        { error_code: 'CC0014' },
+        { error_code: 'CC007' },
         HttpStatus.INTERNAL_SERVER_ERROR,
       );
+    }
 
     return plainToInstance(CreateCustomerRespDto, {
       customerId,
@@ -573,5 +585,142 @@ export class CustomerService {
     };
 
     return plainToInstance(GetSingleCustomerResponseDto, customerResp);
+  }
+
+  async updateCustomer({
+    customerId,
+    dto,
+    user,
+  }: {
+    customerId: string;
+    dto: UpdateCustomerDto;
+    user: CoreReqUser;
+  }) {
+    const tenantId = user.tenantId!;
+
+    await this.gCustomerService.updateCustomerRecord(
+      {
+        customerId,
+        tenantId,
+        firstName: dto.firstName,
+        lastName: dto.lastName,
+        middleName: dto.middleName,
+        dateOfBirth: dto.dateOfBirth,
+        gender: dto.gender,
+        businessName: dto.businessName,
+        dateOfIncorporation: dto.dateOfIncorporation,
+        phoneNumber: dto.phoneNumber,
+        street: dto.street,
+        state: dto.state,
+        city: dto.city,
+        country: dto.country,
+        externalId: dto.externalId,
+      },
+      this.db,
+    );
+
+    return plainToInstance(GenericRespDto, {
+      message: 'customer profile updated successfully',
+    });
+  }
+
+  async activateCustomer(
+    customerId: string,
+    user: CoreReqUser,
+  ): Promise<ActivateCustomerResponseDto> {
+    const tenantId = user.tenantId!;
+
+    await this.gCustomerService.activateCustomerRecord(
+      {
+        customerId,
+        tenantId,
+        approvedBy: user.id,
+      },
+      this.db,
+    );
+
+    return plainToInstance(ActivateCustomerResponseDto, {
+      message: 'customer activated successfully',
+    });
+  }
+
+  async upgradeCustomerTier({
+    customerId,
+    dto,
+    user,
+  }: {
+    customerId: string;
+    dto: ChangeCustomerTierDto;
+    user: CoreReqUser;
+  }) {
+    const tenantId = user.tenantId!;
+
+    const customer = await this.customerRepo.findOne({
+      where: and(
+        eq(Customers.id, customerId),
+        eq(Customers.tenantId, tenantId),
+        isNull(Customers.deletedAt),
+      ),
+    });
+
+    if (!customer) {
+      throw new ApiException(
+        ApiErrorCode.BadRequest,
+        `Customer ${customerId} not found`,
+        {
+          error_code: 'UTC001',
+        },
+      );
+    }
+
+    const skipValidation = Boolean(dto.skipKycValidation);
+
+    if (!skipValidation) {
+      await this.gKycService.validateTierRequirements({
+        tenantId,
+        targetTier: dto.targetTier,
+        customer,
+        tx: this.db,
+        redisService: this.redisService,
+      });
+    }
+
+    await this.gCustomerService.upgradeCustomerTier(
+      {
+        customer,
+        tenantId,
+        targetTier: dto.targetTier,
+        officeId: null, // TODO: user.officeId,
+      },
+      this.db,
+    );
+
+    return {
+      message: `Customer upgraded to tier ${dto.targetTier}`,
+    };
+  }
+
+  async downgradeCustomerTier({
+    customerId,
+    dto,
+    user,
+  }: {
+    customerId: string;
+    dto: ChangeCustomerTierDto;
+    user: CoreReqUser;
+  }) {
+    await this.gCustomerService.downgradeCustomerTier(
+      {
+        customerId,
+        tenantId: user.tenantId!,
+        targetTier: dto.targetTier,
+        officeId: null, // TODO: user.officeId,
+      },
+      this.db,
+    );
+
+    return {
+      message: `Customer downgraded to tier ${dto.targetTier}`,
+    };
   }
 }
