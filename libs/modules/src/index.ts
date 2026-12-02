@@ -24,3 +24,7 @@ export * from './user/user.service';
 // role...
 export * from './role/role.module';
 export * from './role/role.service';
+
+// misc...
+export * from './misc/misc.module';
+export * from './misc/misc.service';
