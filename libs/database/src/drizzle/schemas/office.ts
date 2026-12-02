@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import {
   boolean,
   date,
@@ -42,6 +43,10 @@ export const Offices = pgTable(
       table.tenantId,
       table.code,
     ),
+    // only one head office (is_head_office = true) allowed per tenant...
+    tenantSingleHeadOfficeIdx: uniqueIndex('idx_offices_tenant_single_hq')
+      .on(table.tenantId)
+      .where(sql`${table.isHeadOffice} = true AND ${table.deletedAt} IS NULL`),
     tenantIdx: index('idx_offices_tenant').on(table.tenantId),
   }),
 );
