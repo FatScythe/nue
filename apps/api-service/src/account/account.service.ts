@@ -15,7 +15,6 @@ import {
   ChargeTime,
   CustomerRepository,
   CustomerStatus,
-  DBTransaction,
   GeneralLedgerRepository,
   GlStatus,
   LoanRepaymentFrequency,
@@ -77,6 +76,7 @@ export class AccountService {
 
   async createSavingsAccount(dto: CreateSavingsAccountDto, user: CoreReqUser) {
     const tenantId = user.tenantId!;
+    const userId = user.id;
 
     const customer = await this.customerRepo.findOne({
       where: and(
@@ -154,7 +154,7 @@ export class AccountService {
         );
       }
 
-      const defaultCashGl = await this.generalLedgerRepo.findOne({
+      const cashGl = await this.generalLedgerRepo.findOne({
         where: and(
           eq(GeneralLedgers.code, dto.cashGlCode),
           eq(GeneralLedgers.tenantId, tenantId),
@@ -163,7 +163,7 @@ export class AccountService {
         selectFn: (gl) => ({ id: gl.id, status: gl.status }),
       });
 
-      if (!defaultCashGl) {
+      if (!cashGl) {
         throw new ApiException(
           ApiErrorCode.BadRequest,
           'default cash vault GL account not found for opening balance funding',
@@ -171,7 +171,7 @@ export class AccountService {
         );
       }
 
-      if (defaultCashGl.status !== GlStatus.Active) {
+      if (cashGl.status !== GlStatus.Active) {
         throw new ApiException(
           ApiErrorCode.BadRequest,
           'inactive default cash gl',
@@ -179,7 +179,7 @@ export class AccountService {
         );
       }
 
-      cashGlId = defaultCashGl.id;
+      cashGlId = cashGl.id;
     }
 
     return await this.db.transaction(async (tx) => {
@@ -200,7 +200,12 @@ export class AccountService {
         withdrawalCountThisMonth: 0,
       };
 
-      const createdAccount = await this.createAccountRecord(
+      const {
+        account,
+        accountNumber,
+        savingsDetails,
+        openingBalanceReference,
+      } = await this.gAccountService.createAccountRecord(
         {
           accountName:
             dto.accountName ||
@@ -224,11 +229,45 @@ export class AccountService {
         tx,
       );
 
+      if (hasOpeningBalance && cashGlId) {
+        const resolvedDetails = [...(savingsDetails ? [savingsDetails] : [])];
+
+        await this.transactionService.postMultiLegTransfer(
+          {
+            comments: `Initial opening balance deposit for account ${accountNumber}`,
+            credits: [
+              {
+                accountId: account.id,
+                amountMajor: openingBalanceMajor,
+              },
+            ],
+            debits: [
+              {
+                glAccountId: cashGlId,
+                amountMajor: openingBalanceMajor,
+              },
+            ],
+            referenceNumber: openingBalanceReference,
+            transactionDate: moment(transactionAt).format(DATE_FORMAT),
+          },
+          {
+            officeId: Number(account.officeId),
+            tenantId: tenantId,
+            userId,
+            ...(accountProduct ? { accountProducts: [accountProduct] } : {}),
+            ...(resolvedDetails.length > 0
+              ? { accountDetails: resolvedDetails }
+              : {}),
+          },
+          { dbTrnx: tx },
+        );
+      }
+
       // fallback in case savingsDetails wasn't created inside createAccountRecord...
-      if (!createdAccount.savingsDetails) {
+      if (!savingsDetails) {
         await this.accountRepo.createSavingDetails(
           {
-            accountId: createdAccount.accountId,
+            accountId: account.id,
             tenantId: user.tenantId!,
             ...savingsDetailsInput,
           },
@@ -237,8 +276,8 @@ export class AccountService {
       }
 
       return plainToInstance(CreateSavingsAcctRespDto, {
-        accountId: createdAccount.accountId,
-        accountNumber: createdAccount.accountNumber,
+        accountId: account.id,
+        accountNumber: account.accountNumber,
       });
     });
   }
@@ -446,7 +485,11 @@ export class AccountService {
         ).toDate(),
       };
 
-      const createdAccount = await this.createAccountRecord(
+      const {
+        account,
+        loanDetails,
+        accountNumber: acctNumber,
+      } = await this.gAccountService.createAccountRecord(
         {
           tenantId: user.tenantId!,
           productId: dto.productId,
@@ -467,19 +510,19 @@ export class AccountService {
         tx,
       );
 
-      if (!createdAccount.loanDetails) {
+      if (!loanDetails) {
         await this.accountRepo.createLoanDetails(
           {
-            accountId: createdAccount.accountId,
-            tenantId: user.tenantId!,
+            accountId: account.id,
+            tenantId,
             ...loanDetailsInput,
           },
           tx,
         );
       }
 
-      accountId = createdAccount.accountId;
-      accountNumber = createdAccount.accountNumber;
+      accountId = account.id;
+      accountNumber = acctNumber;
     });
 
     if (!accountId || !accountNumber) {
@@ -868,218 +911,6 @@ export class AccountService {
     return plainToInstance(GenericRespDto, {
       message: 'account successfully removed from post no credit (PnC)',
     });
-  }
-
-  /**
-   * internal service layer helper to strictly handle account and details record creation.
-   */
-  async createAccountRecord(
-    data: {
-      tenantId: number;
-      customerId: string;
-      accountName: string;
-      officeId: number;
-      userId: string;
-      productId: string;
-      productType: AccountProductType;
-      status?: AccountStatus;
-      createdAt?: Date;
-      externalId?: string;
-      pnd?: boolean;
-      pnc?: boolean;
-      isProductChecked?: boolean;
-      openingBalanceMajor?: string;
-      openingCashGlId?: string | null;
-      product?: typeof AccountProducts.$inferSelect;
-      savingsDetailsInput?: Omit<
-        typeof SavingsDetails.$inferInsert,
-        'accountId' | 'tenantId'
-      >;
-      loanDetailsInput?: Omit<
-        typeof LoanDetails.$inferInsert,
-        'accountId' | 'tenantId'
-      >;
-    },
-    tx?: DBTransaction,
-  ) {
-    const dbClient = (tx || this.db) as typeof this.db;
-
-    // generate the deterministic account number...
-    const accountNumber = await this.gAccountService.generateAccountNumber(
-      data.tenantId,
-      data.officeId,
-      dbClient,
-    );
-
-    // resolve product if not already provided...
-    let accountProduct = data.product;
-
-    const shouldCheckProduct =
-      !data.isProductChecked || data.productType === AccountProductType.Loan;
-
-    if (!accountProduct && shouldCheckProduct) {
-      accountProduct = await dbClient.query.AccountProducts.findFirst({
-        where: and(
-          eq(AccountProducts.id, data.productId),
-          eq(AccountProducts.tenantId, data.tenantId),
-        ),
-      });
-
-      if (!accountProduct) {
-        throw new ApiException(
-          ApiErrorCode.BadRequest,
-          'invalid account product id',
-          { error_code: 'CAR001', productId: data.productId },
-        );
-      }
-
-      if (accountProduct.type !== data.productType) {
-        throw new ApiException(
-          ApiErrorCode.InternalServerError,
-          'invalid account product type',
-          { error_code: 'CAR002', type: accountProduct.type },
-        );
-      }
-
-      if (accountProduct.status !== AccountProductStatus.Active) {
-        throw new ApiException(
-          ApiErrorCode.BadRequest,
-          'invalid product status',
-          {
-            error_code: 'CAR003',
-            status: accountProduct.status,
-          },
-        );
-      }
-    }
-
-    const balanceMinor = this.calc.toMinor(data.openingBalanceMajor || 0);
-    const hasOpeningBalance = this.calc.isGreaterThan(balanceMinor, 0n);
-
-    if (hasOpeningBalance && !data.openingCashGlId) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'please provide opening balance cash gl',
-        { error_code: 'CAR004' },
-      );
-    }
-
-    const createdAt = data.createdAt || new Date();
-
-    // insert into db via repository layer...
-    const account = await this.accountRepo.create(
-      {
-        tenantId: data.tenantId,
-        productId: data.productId,
-        type: data.productType,
-        customerId: data.customerId,
-        accountName: data.accountName,
-        accountNumber,
-        officeId: data.officeId,
-        lienAmount: BigInt('0'),
-        postNoCredit: data.pnc || false,
-        postNoDebit: data.pnd || false,
-        bookBalance: 0n,
-        status: data.status || AccountStatus.Pending,
-        approvedBy: data.userId,
-        createdBy: data.userId,
-        activationDate: data.status === AccountStatus.Active ? createdAt : null,
-        createdAt,
-        reference: data.externalId || null,
-      },
-      tx,
-    );
-
-    if (!account) {
-      throw new ApiException(
-        ApiErrorCode.InternalServerError,
-        'failed to create account record',
-        { error_code: 'CAR005' },
-      );
-    }
-
-    // create savings or loan details BEFORE any ledger posting...
-    let createdSavingsDetails: typeof SavingsDetails.$inferSelect | null;
-    let createdLoanDetails: typeof LoanDetails.$inferSelect | null;
-
-    if (
-      data.productType === AccountProductType.Savings &&
-      data.savingsDetailsInput
-    ) {
-      createdSavingsDetails = await this.accountRepo.createSavingDetails(
-        {
-          accountId: account.id,
-          tenantId: data.tenantId,
-          targetAmount: data.savingsDetailsInput.targetAmount ?? null,
-          targetDate: data.savingsDetailsInput.targetDate ?? null,
-          lockPeriodEnd: data.savingsDetailsInput.lockPeriodEnd ?? null,
-          withdrawalCountThisMonth:
-            data.savingsDetailsInput.withdrawalCountThisMonth ?? 0,
-          ...(data.savingsDetailsInput.feeIncomeGlAccountId !== undefined && {
-            feeIncomeGlAccountId: data.savingsDetailsInput.feeIncomeGlAccountId,
-          }),
-        },
-        tx,
-      );
-    }
-
-    if (data.productType === AccountProductType.Loan && data.loanDetailsInput) {
-      createdLoanDetails = await this.accountRepo.createLoanDetails(
-        {
-          ...data.loanDetailsInput,
-          accountId: account.id,
-          tenantId: data.tenantId,
-        },
-        tx,
-      );
-    }
-
-    const resolvedDetails = [
-      ...(createdSavingsDetails! ? [createdSavingsDetails] : []),
-      ...(createdLoanDetails! ? [createdLoanDetails] : []),
-    ];
-
-    // handle opening balance posting via multi-leg ledger transfer...
-    if (hasOpeningBalance && data.openingCashGlId && data.openingBalanceMajor) {
-      const reference = `OPEN_BAL_${data?.externalId || account.accountNumber}`;
-
-      await this.transactionService.postMultiLegTransfer(
-        {
-          comments: `Initial opening balance deposit for account ${account.accountNumber}`,
-          credits: [
-            {
-              accountId: account.id,
-              amountMajor: data.openingBalanceMajor,
-            },
-          ],
-          debits: [
-            {
-              glAccountId: data.openingCashGlId,
-              amountMajor: data.openingBalanceMajor,
-            },
-          ],
-          referenceNumber: reference,
-          transactionDate: moment(createdAt).format(DATE_FORMAT),
-        },
-        {
-          officeId: Number(data.officeId),
-          tenantId: data.tenantId,
-          userId: data.userId,
-          ...(accountProduct ? { accountProducts: [accountProduct] } : {}),
-          ...(resolvedDetails.length > 0
-            ? { accountDetails: resolvedDetails }
-            : {}),
-        },
-        { dbTrnx: dbClient },
-      );
-    }
-
-    return {
-      accountId: account.id,
-      accountNumber: account.accountNumber,
-      savingsDetails: createdSavingsDetails!,
-      loanDetails: createdLoanDetails!,
-    };
   }
 
   calculateRepaymentNextDate(
