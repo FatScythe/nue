@@ -2,17 +2,20 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 
 import { and, count, eq, isNull } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
+import { uuidv7 } from 'uuidv7';
 
 import {
   ACCOUNT_PRODUCT_PROTECTED_FIELDS,
   AccountOverrideEntry,
   AccountProducts,
+  AccountProductStatus,
   AccountProductType,
   Accounts,
   AccountStatus,
   AccountTenorUnit,
   ChargeCalculationType,
   ChargeTime,
+  DbClient,
   DBTransaction,
   LoanDetails,
   LoanRepaymentFrequency,
@@ -24,9 +27,14 @@ import {
 import * as schema from '@libs/database/drizzle/schemas';
 import { Calculator, CoreException } from '@libs/common';
 
+import { GMiscService } from '../misc/misc.service';
+
 @Injectable()
 export class GAccountService {
-  constructor(private readonly calc: Calculator) {}
+  constructor(
+    private readonly calc: Calculator,
+    private readonly gMiscService: GMiscService,
+  ) {}
 
   // centralize CoreException construction with fixed layer/module metadata...
   private throwError({
@@ -156,7 +164,7 @@ export class GAccountService {
   async generateAccountNumber(
     tenantId: number,
     officeId: number,
-    tx: NodePgDatabase<typeof schema>,
+    tx: DBTransaction,
     maxAttempts: number = 3,
   ): Promise<string> {
     let attempts = 0;
@@ -180,12 +188,12 @@ export class GAccountService {
       accountNumber = `${branchPrefix}${sequence}`;
 
       //  check if this specific account number exists...
-      const existing = await tx.query.Accounts.findFirst({
-        where: and(eq(Accounts.accountNumber, accountNumber)),
-        columns: { id: true },
-      });
+      const [existing] = await tx
+        .select({ id: Accounts.id })
+        .from(Accounts)
+        .where(and(eq(Accounts.accountNumber, accountNumber)));
 
-      if (!existing) {
+      if (!existing?.id) {
         isUnique = true;
       } else {
         attempts++;
@@ -231,7 +239,7 @@ export class GAccountService {
       | typeof LoanDetails.$inferSelect
       | typeof SavingsDetails.$inferSelect
       | null;
-    tx: DBTransaction | NodePgDatabase<typeof schema>;
+    tx: DbClient;
   }) {
     const { accountId, tenantId, tx } = params;
     const dbClient = tx as unknown as NodePgDatabase<typeof schema>;
@@ -599,7 +607,7 @@ export class GAccountService {
           overrides?: AccountOverrideEntry[] | null;
         })
       | null;
-    tx: DBTransaction | NodePgDatabase<typeof schema>;
+    tx: DbClient;
   }): Promise<bigint> {
     const { account, tx } = params;
     const dbClient = tx as unknown as NodePgDatabase<typeof schema>;
@@ -841,5 +849,192 @@ export class GAccountService {
         });
       }
     }
+  }
+
+  /**
+   * general service layer helper to strictly handle account and details record creation...
+   */
+  async createAccountRecord(
+    data: {
+      tenantId: number;
+      customerId: string;
+      accountName: string;
+      officeId?: number;
+      userId: string;
+      productId: string;
+      productType: AccountProductType;
+      status?: AccountStatus;
+      createdAt?: Date;
+      externalId?: string;
+      pnd?: boolean;
+      pnc?: boolean;
+      isProductChecked?: boolean;
+      openingBalanceMajor?: string;
+      openingCashGlId?: string | null;
+      product?: typeof AccountProducts.$inferSelect;
+      savingsDetailsInput?: Omit<
+        typeof SavingsDetails.$inferInsert,
+        'accountId' | 'tenantId'
+      >;
+      loanDetailsInput?: Omit<
+        typeof LoanDetails.$inferInsert,
+        'accountId' | 'tenantId'
+      >;
+    },
+    db: DBTransaction,
+  ) {
+    const dbClient = db;
+
+    const resolvedOfficeId = await this.gMiscService.resolveOfficeId(
+      dbClient,
+      data.tenantId,
+      data.officeId,
+    );
+
+    // generate the deterministic account number...
+    const accountNumber = await this.generateAccountNumber(
+      data.tenantId,
+      resolvedOfficeId,
+      dbClient,
+    );
+
+    // resolve product if not already provided...
+    let accountProduct = data?.product || null;
+
+    const shouldCheckProduct =
+      !data.isProductChecked || data.productType === AccountProductType.Loan;
+
+    if (!accountProduct && shouldCheckProduct) {
+      [accountProduct] = await dbClient
+        .select()
+        .from(AccountProducts)
+        .where(
+          and(
+            eq(AccountProducts.id, data.productId),
+            eq(AccountProducts.tenantId, data.tenantId),
+          ),
+        );
+
+      if (!accountProduct) {
+        this.throwError({
+          message: 'invalid account product id',
+          code: 'INVALID_ACCOUNT_PRODUCT',
+          details: { productId: data.productId },
+        });
+      }
+
+      if (accountProduct.type !== data.productType) {
+        this.throwError({
+          message: 'invalid account product type',
+          code: 'INVALID_ACCOUNT_PRODUCT_TYPE',
+          details: { productId: data.productId, type: accountProduct.type },
+        });
+      }
+
+      if (accountProduct.status !== AccountProductStatus.Active) {
+        this.throwError({
+          message: 'invalid account product status',
+          code: 'INVALID_ACCOUNT_PRODUCT_STATUS',
+          details: {
+            productId: data.productId,
+            status: accountProduct.status,
+          },
+        });
+      }
+    }
+
+    const balanceMinor = this.calc.toMinor(data.openingBalanceMajor || 0);
+    const hasOpeningBalance = this.calc.isGreaterThan(balanceMinor, 0n);
+
+    if (hasOpeningBalance && !data.openingCashGlId) {
+      this.throwError({
+        message: 'invalid opening balance cash gl',
+        code: 'INVALID_OPENING_BALANCE_GL_CODE',
+      });
+    }
+
+    const createdAt = data.createdAt || new Date();
+
+    // insert into db via repository layer...
+    const [account] = await dbClient
+      .insert(Accounts)
+      .values({
+        id: uuidv7(),
+        tenantId: data.tenantId,
+        productId: data.productId,
+        type: data.productType,
+        customerId: data.customerId,
+        accountName: data.accountName,
+        accountNumber,
+        officeId: resolvedOfficeId,
+        lienAmount: BigInt('0'),
+        postNoCredit: data.pnc || false,
+        postNoDebit: data.pnd || false,
+        bookBalance: 0n,
+        status: data.status || AccountStatus.Pending,
+        approvedBy: data.userId,
+        createdBy: data.userId,
+        activationDate: data.status === AccountStatus.Active ? createdAt : null,
+        createdAt,
+        reference: data.externalId || null,
+      })
+      .returning();
+
+    if (!account) {
+      this.throwError({
+        message: 'failed to create account record',
+        code: 'INTERNAL_SERVER_ERROR',
+        httpStatus: HttpStatus.INTERNAL_SERVER_ERROR,
+      });
+    }
+
+    // create savings or loan details BEFORE any ledger posting...
+    let createdSavingsDetails: typeof SavingsDetails.$inferSelect | null = null;
+    let createdLoanDetails: typeof LoanDetails.$inferSelect | null = null;
+
+    if (
+      data.productType === AccountProductType.Savings &&
+      data.savingsDetailsInput
+    ) {
+      [createdSavingsDetails] = await dbClient
+        .insert(SavingsDetails)
+        .values({
+          accountId: account.id,
+          tenantId: data.tenantId,
+          targetAmount: data.savingsDetailsInput.targetAmount ?? null,
+          targetDate: data.savingsDetailsInput.targetDate ?? null,
+          lockPeriodEnd: data.savingsDetailsInput.lockPeriodEnd ?? null,
+          withdrawalCountThisMonth:
+            data.savingsDetailsInput.withdrawalCountThisMonth ?? 0,
+          ...(data.savingsDetailsInput.feeIncomeGlAccountId !== undefined && {
+            feeIncomeGlAccountId: data.savingsDetailsInput.feeIncomeGlAccountId,
+          }),
+        })
+        .returning();
+    }
+
+    if (data.productType === AccountProductType.Loan && data.loanDetailsInput) {
+      [createdLoanDetails] = await dbClient
+        .insert(LoanDetails)
+        .values({
+          ...data.loanDetailsInput,
+          accountId: account.id,
+          tenantId: data.tenantId,
+        })
+        .returning();
+    }
+
+    return {
+      account,
+      accountNumber: account.accountNumber,
+      savingsDetails: createdSavingsDetails,
+      loanDetails: createdLoanDetails,
+      accountProduct: accountProduct!,
+      hasOpeningBalance,
+      openingBalanceMajor: data.openingBalanceMajor,
+      openingCashGlId: data.openingCashGlId,
+      openingBalanceReference: `OPEN_BAL_${data?.externalId || account.accountNumber}`,
+      transactionDate: createdAt,
+    };
   }
 }
