@@ -2,7 +2,7 @@ import { Module } from '@nestjs/common';
 
 import { DatabaseModule, RedisModule } from '@libs/database';
 import { CalculatorModule } from '@libs/common';
-import { GKycModule, GUserModule } from '@libs/modules';
+import { GCustomerModule, GKycModule, GUserModule } from '@libs/modules';
 
 import { KycController } from './kyc.controller';
 import { KycService } from './kyc.service';
@@ -13,6 +13,7 @@ import { KycService } from './kyc.service';
     CalculatorModule,
     GUserModule,
     GKycModule,
+    GCustomerModule,
     RedisModule,
   ],
   controllers: [KycController],

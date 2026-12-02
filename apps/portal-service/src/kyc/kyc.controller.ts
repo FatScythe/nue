@@ -11,15 +11,11 @@ import {
 
 import { Resources } from '@libs/database';
 import { ParseUUID, type PortalReqUser } from '@libs/common';
+import { ChangeCustomerTierDto } from '@libs/common/dto';
 
 import { Authorize } from '../auth/decorator';
 import { GetUser } from '../common/decorators';
-import {
-  ChangeCustomerTierDto,
-  CreateKycTierDto,
-  GetKycTiersDto,
-  UpdateKycTierDto,
-} from './dto';
+import { CreateKycTierDto, GetKycTiersDto, UpdateKycTierDto } from './dto';
 import { KycService } from './kyc.service';
 
 @Controller('kyc')

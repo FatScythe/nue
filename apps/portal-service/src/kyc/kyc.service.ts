@@ -7,37 +7,24 @@ import {
   KycTierRepository,
   RedisService,
 } from '@libs/database';
-import { CustomerTier } from '@libs/database/drizzle/enums';
-import {
-  Customers,
-  KycStepInputType,
-  KycTiers,
-} from '@libs/database/drizzle/schemas';
+import { Customers, KycTiers } from '@libs/database/drizzle/schemas';
 import {
   calculatePaginationMeta,
   Calculator,
   isDefined,
   isNumber,
-  toCamelCase,
   type PortalReqUser,
 } from '@libs/common';
-import { GUserService } from '@libs/modules';
-import { GKycService } from '@libs/modules/kyc/kyc.service';
+import { ChangeCustomerTierDto } from '@libs/common/dto';
+import {
+  GCustomerService,
+  GKycService,
+  GUserService,
+  TIER_RANK,
+} from '@libs/modules';
 
 import { ClientException } from '../common/exceptions';
-import {
-  ChangeCustomerTierDto,
-  CreateKycTierDto,
-  GetKycTiersDto,
-  UpdateKycTierDto,
-} from './dto';
-
-const TIER_RANK: Record<CustomerTier, number> = {
-  [CustomerTier.TierZero]: 0,
-  [CustomerTier.TierOne]: 1,
-  [CustomerTier.TierTwo]: 2,
-  [CustomerTier.TierThree]: 3,
-};
+import { CreateKycTierDto, GetKycTiersDto, UpdateKycTierDto } from './dto';
 
 @Injectable()
 export class KycService {
@@ -48,6 +35,7 @@ export class KycService {
     private readonly calc: Calculator,
     private readonly gKycService: GKycService,
     private readonly gUserService: GUserService,
+    private readonly gCustomerService: GCustomerService,
     private readonly redisService: RedisService,
   ) {}
 
@@ -265,65 +253,6 @@ export class KycService {
     };
   }
 
-  private isValidStepValue(
-    value: unknown,
-
-    inputType?: KycStepInputType,
-  ): boolean {
-    if (value === null || value === undefined) return false;
-
-    switch (inputType) {
-      case 'string':
-        return typeof value === 'string' && value.trim().length > 0;
-
-      case 'date': {
-        if (typeof value !== 'string' || !value.trim()) return false;
-
-        return !Number.isNaN(Date.parse(value));
-      }
-
-      case 'url': {
-        if (typeof value !== 'string' || !value.trim()) return false;
-
-        try {
-          new URL(value);
-
-          return true;
-        } catch {
-          return false;
-        }
-      }
-
-      case 'object':
-        return (
-          typeof value === 'object' &&
-          !Array.isArray(value) &&
-          Object.keys(value as Record<string, unknown>).length > 0
-        );
-
-      default:
-        if (typeof value === 'string') return value.trim().length > 0;
-
-        if (typeof value === 'object') return Object.keys(value).length > 0;
-
-        return Boolean(value);
-    }
-  }
-
-  private resolveStepValue(
-    stepCode: string,
-
-    sources: Record<string, unknown>,
-  ): unknown {
-    if (sources[stepCode] !== undefined) {
-      return sources[stepCode];
-    }
-
-    const camelKey = toCamelCase(stepCode);
-
-    return sources[camelKey];
-  }
-
   async updateTier({
     tierId,
     dto,
@@ -475,91 +404,37 @@ export class KycService {
       });
     }
 
-    if (TIER_RANK[dto.targetTier] <= TIER_RANK[customer.tier]) {
+    const canOverrideKyc = Boolean(user?.role?.permissions?.kyc?.approve);
+
+    // block only if the user explicitly requested a bypass without `Kyc.approve`...
+    if (dto.skipKycValidation && !canOverrideKyc) {
       this.throwClientError({
-        message: `Target tier ${dto.targetTier} must be higher than current tier ${customer.tier}`,
-        code: 'UCT002',
-        details: { targetTier: dto.targetTier, currentTier: customer.tier },
+        message: 'You do not have permission to bypass KYC tier requirements',
+        code: 'KYC_OVERRIDE_FORBIDDEN',
+        httpStatus: HttpStatus.FORBIDDEN,
       });
     }
 
-    const tierConfig = await this.gKycService.getTenantKycTierByLevel(
-      tenantId,
-      dto.targetTier,
-      customer.type,
-      this.db,
-      this.redisService,
-    );
+    const skipValidation = Boolean(dto.skipKycValidation && canOverrideKyc);
 
-    if (!tierConfig) {
-      this.throwClientError({
-        message: `No active KYC tier config found for tier ${dto.targetTier}`,
-        code: 'UCT003',
-        httpStatus: HttpStatus.NOT_FOUND,
+    if (!skipValidation) {
+      await this.gKycService.validateTierRequirements({
+        tenantId,
+        targetTier: dto.targetTier,
+        customer,
+        tx: this.db,
+        redisService: this.redisService,
       });
     }
 
-    const uploadedDocs = new Set(
-      (customer.documents ?? []).map((d) => d.type.trim().toUpperCase()),
-    );
-    const missingDocs = (tierConfig.requiredDocuments ?? []).filter(
-      (doc) => !uploadedDocs.has(doc.trim().toUpperCase()),
-    );
-
-    if (missingDocs.length > 0) {
-      this.throwClientError({
-        message: `Missing required documents: ${missingDocs.join(', ')}`,
-        code: 'UCT004',
-        details: { missingDocs },
-      });
-    }
-
-    const currentMetadata = customer.metadata ?? {};
-    const combinedValues: Record<string, unknown> = {
-      ...currentMetadata,
-      ...(currentMetadata.kyc ?? {}),
-    };
-
-    const sortedSteps = [...(tierConfig.steps ?? [])].sort(
-      (a, b) => a.order - b.order,
-    );
-
-    const invalidOrMissingSteps: Array<{
-      code: string;
-      label: string;
-      expectedType?: KycStepInputType;
-    }> = [];
-
-    for (const step of sortedSteps) {
-      if (!step.required) continue;
-
-      const value = this.resolveStepValue(step.code, combinedValues);
-      if (!this.isValidStepValue(value, step.inputType)) {
-        invalidOrMissingSteps.push({
-          code: step.code,
-          label: step.label,
-          expectedType: step.inputType,
-        });
-      }
-    }
-
-    if (invalidOrMissingSteps.length > 0) {
-      this.throwClientError({
-        message: `Missing or invalid required KYC steps: ${invalidOrMissingSteps.map((s) => s.code).join(', ')}`,
-        code: 'UCT005',
-        details: { invalidOrMissingSteps },
-      });
-    }
-
-    await this.customerRepo.update(
-      and(
-        eq(Customers.id, customerId),
-        eq(Customers.tenantId, tenantId),
-        isNull(Customers.deletedAt),
-      )!,
+    await this.gCustomerService.upgradeCustomerTier(
       {
-        tier: dto.targetTier,
+        customer,
+        tenantId,
+        targetTier: dto.targetTier,
+        officeId: null, // TODO: user.officeId,
       },
+      this.db,
     );
 
     return {
@@ -576,42 +451,14 @@ export class KycService {
     dto: ChangeCustomerTierDto;
     user: PortalReqUser;
   }) {
-    const tenantId = user.tenantId!;
-
-    const customer = await this.customerRepo.findOne({
-      where: and(
-        eq(Customers.id, customerId),
-        eq(Customers.tenantId, tenantId),
-        isNull(Customers.deletedAt),
-      ),
-    });
-
-    if (!customer) {
-      this.throwClientError({
-        message: `Customer ${customerId} not found`,
-        code: 'DCT001',
-        httpStatus: HttpStatus.NOT_FOUND,
-        details: { customerId },
-      });
-    }
-
-    if (TIER_RANK[dto.targetTier] >= TIER_RANK[customer.tier]) {
-      this.throwClientError({
-        message: `Target tier ${dto.targetTier} must be lower than current tier ${customer.tier}`,
-        code: 'DCT002',
-        details: { targetTier: dto.targetTier, currentTier: customer.tier },
-      });
-    }
-
-    await this.customerRepo.update(
-      and(
-        eq(Customers.id, customerId),
-        eq(Customers.tenantId, tenantId),
-        isNull(Customers.deletedAt),
-      )!,
+    await this.gCustomerService.downgradeCustomerTier(
       {
-        tier: dto.targetTier,
+        customerId,
+        tenantId: user.tenantId!,
+        targetTier: dto.targetTier,
+        officeId: null, // TODO: user.officeId,
       },
+      this.db,
     );
 
     return {
