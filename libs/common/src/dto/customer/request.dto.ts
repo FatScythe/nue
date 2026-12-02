@@ -1,7 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
+import { Transform } from 'class-transformer';
 import {
   IsBoolean,
+  IsDateString,
   IsEmail,
   IsEnum,
   IsInt,
@@ -9,17 +11,25 @@ import {
   IsOptional,
   IsPhoneNumber,
   IsString,
-  Length,
+  IsUUID,
+  MaxLength,
   ValidateIf,
 } from 'class-validator';
 import moment from 'moment';
 
 import {
   CustomerGender,
-  CustomerTier,
+  CustomerStatus,
   CustomerType,
-} from '@libs/database/drizzle/enums';
-import { IsValidDate, IsValidReference } from '@libs/common/validators';
+  DEFAULT_ACC_PRODUCT_SAVINGS_ID,
+} from '@libs/database';
+import { CustomerTier } from '@libs/database/drizzle/enums';
+import { AddLoopEntryDto, PaginationParamDto } from '@libs/common/dto';
+import {
+  IsNumericString,
+  IsValidDate,
+  IsValidReference,
+} from '@libs/common/validators';
 
 export class CreateCustomerDto {
   @ApiProperty({
@@ -58,12 +68,12 @@ export class CreateCustomerDto {
     example: 1,
   })
   @IsInt()
-  @IsNotEmpty()
-  officeId: number;
+  @IsOptional()
+  officeId?: number;
 
   @ApiPropertyOptional({
     description:
-      'Flag indicating whether to create an associated savings account',
+      'Flag indicating whether to create an associated savings account, requires product id, optional opening balance and gl code',
     default: false,
     example: false,
   })
@@ -71,32 +81,39 @@ export class CreateCustomerDto {
   @IsOptional()
   createSavingsAccount: boolean = false;
 
-  @ValidateIf((dto) => dto.createSavingsAccount)
-  @ApiProperty({
-    example: '1010',
-    description: 'Savings account control gl code',
+  @ApiPropertyOptional({
+    description: 'Product Id for savings account to be created',
+    default: null,
+    example: DEFAULT_ACC_PRODUCT_SAVINGS_ID,
   })
-  @IsValidReference()
-  @Length(1, 10)
+  @ValidateIf((dto) => dto.createSavingsAccount)
   @IsNotEmpty()
-  depositGlCode?: string;
+  @IsString()
+  @IsUUID('7')
+  savingsAccountProductId?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Cash/Vault GL code used to fund the opening balance (defaults to Main Cash Vault if omitted)',
+    example: '1000-01',
+  })
+  @ValidateIf((dto) => dto.createSavingsAccount)
+  @IsOptional()
+  @IsValidReference()
+  @IsString()
+  cashGlCode?: string;
 
   @ValidateIf((dto) => dto.createSavingsAccount)
-  @ApiProperty({
-    example: '3310',
-    description: 'Savings account fee gl code',
+  @ApiPropertyOptional({
+    description: 'Initial deposit amount on account opening',
+    example: '0.0',
   })
-  @IsValidReference()
-  @Length(1, 10)
   @IsOptional()
-  feeGlCode?: string;
-
-  // @ValidateIf((dto) => dto.createSavingsAccount)
-  // @IsInt()
-  // @IsNotEmpty({
-  //   message: 'product id is required to create an customer account',
-  // })
-  // productId: number;
+  @IsNumericString({
+    min: 0,
+    maxDecimalPlaces: 2,
+  })
+  openingBalance?: string;
 
   @ApiPropertyOptional({
     description: 'Date of creation in YYYY-MM-DD format',
@@ -231,4 +248,138 @@ export class CreateCustomerDto {
   @IsString()
   @IsNotEmpty()
   country: string;
+}
+
+export class GetCustomersQueryDto extends PaginationParamDto {
+  @ApiPropertyOptional({
+    example: 'JOHN DO...',
+    description: 'Search by name, email, or phone number',
+  })
+  @IsOptional()
+  @IsString()
+  @Transform(({ value }) => value?.trim())
+  search?: string;
+
+  @ApiPropertyOptional({ example: CustomerType.Individual, enum: CustomerType })
+  @IsOptional()
+  @IsEnum(CustomerType)
+  type?: CustomerType;
+
+  @ApiPropertyOptional({
+    example: CustomerStatus.Active,
+    enum: [
+      CustomerStatus.Active,
+      CustomerStatus.Deactivated,
+      CustomerStatus.Frozen,
+    ],
+  })
+  @IsOptional()
+  @IsEnum([
+    CustomerStatus.Active,
+    CustomerStatus.Deactivated,
+    CustomerStatus.Frozen,
+  ])
+  status?:
+    CustomerStatus.Active | CustomerStatus.Deactivated | CustomerStatus.Frozen;
+}
+
+export class UpdateCustomerDto {
+  @ApiPropertyOptional({ example: 'Abdul' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  firstName?: string | null;
+
+  @ApiPropertyOptional({ example: 'Fahm' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  lastName?: string | null;
+
+  @ApiPropertyOptional({ example: 'Olamide' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  middleName?: string | null;
+
+  @ApiPropertyOptional({ example: '1998-04-15' })
+  @IsOptional()
+  @IsDateString()
+  dateOfBirth?: string | null;
+
+  @ApiPropertyOptional({ enum: CustomerGender })
+  @IsOptional()
+  @IsEnum(CustomerGender)
+  gender?: CustomerGender;
+
+  @ApiPropertyOptional({ example: 'Example Ventures Ltd' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  businessName?: string | null;
+
+  @ApiPropertyOptional({ example: '2020-01-10' })
+  @IsOptional()
+  @IsDateString()
+  dateOfIncorporation?: string | null;
+
+  @ApiPropertyOptional({ example: '+2348012345678' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  phoneNumber?: string;
+
+  @ApiPropertyOptional({ example: '14 Admiralty Way' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  street?: string;
+
+  @ApiPropertyOptional({ example: 'Lekki' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  city?: string;
+
+  @ApiPropertyOptional({ example: 'Lagos' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  state?: string;
+
+  @ApiPropertyOptional({ example: 'Nigeria' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  country?: string;
+
+  @ApiPropertyOptional({ example: 'EXT-CUST-001' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  externalId?: string | null;
+}
+
+export class AddCustomerLoopEntryDto extends AddLoopEntryDto {
+  @ApiPropertyOptional({
+    description:
+      'Whether to store this entry under the nested `metadata.kyc` namespace (applicable to customer records). Defaults to automatic detection for standard KYC keys.',
+    example: true,
+  })
+  @IsOptional()
+  @IsBoolean()
+  isKyc?: boolean;
+}
+
+export class ChangeCustomerTierDto {
+  @IsEnum(CustomerTier)
+  targetTier: CustomerTier;
+
+  @IsBoolean()
+  @IsOptional()
+  skipKycValidation: boolean = false;
+
+  @IsOptional()
+  @IsString()
+  reason?: string;
 }

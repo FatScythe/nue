@@ -1,7 +1,16 @@
-import { ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 import { Type } from 'class-transformer';
-import { IsInt, IsOptional, Max, Min } from 'class-validator';
+import {
+  IsDefined,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Length,
+  Max,
+  Min,
+} from 'class-validator';
 
 export class PaginationParamDto {
   @ApiPropertyOptional({ default: 1 })
@@ -18,4 +27,26 @@ export class PaginationParamDto {
   @Min(1)
   @Max(100)
   limit?: number = 10;
+}
+
+export class AddLoopEntryDto {
+  @ApiProperty({
+    description:
+      'The key/attribute name of the loop entry to attach to the record (e.g., Bvn, Nin, Nuban, ExternalRef).',
+    example: 'Bvn',
+    minLength: 2,
+    maxLength: 20,
+  })
+  @IsString()
+  @IsNotEmpty()
+  @Length(2, 20)
+  name: string;
+
+  @ApiProperty({
+    description:
+      'The value associated with the loop entry key. Supports strings, numbers, booleans, or structured JSON objects.',
+    example: '22334455667',
+  })
+  @IsDefined()
+  value: unknown;
 }
