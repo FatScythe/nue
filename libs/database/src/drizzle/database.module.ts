@@ -20,8 +20,10 @@ import {
   JournalEntryLineRepository,
   JournalEntryRepository,
   LienRepository,
+  OfficeRepository,
   RoleRepository,
   TransactionRepository,
+  UserOfficeRepository,
 } from './repository';
 
 // import { REDIS_CLIENT, RedisProvider } from '@libs/database/drizzle/redis.provider';
@@ -43,6 +45,8 @@ import {
     TransactionRepository,
     JournalEntryLineRepository,
     RoleRepository,
+    OfficeRepository,
+    UserOfficeRepository,
   ],
   exports: [
     DATABASE_CONNECTION,
@@ -58,6 +62,8 @@ import {
     TransactionRepository,
     JournalEntryLineRepository,
     RoleRepository,
+    OfficeRepository,
+    UserOfficeRepository,
   ],
 })
 export class DatabaseModule implements OnApplicationShutdown {

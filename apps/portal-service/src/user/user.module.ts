@@ -2,7 +2,7 @@ import { Module } from '@nestjs/common';
 
 import { DatabaseModule, RedisModule } from '@libs/database';
 import { TokenModule } from '@libs/token';
-import { GRoleModule, GUserModule } from '@libs/modules';
+import { GOfficeModule, GRoleModule, GUserModule } from '@libs/modules';
 import { BackgroundProcessModule } from '@libs/background-process';
 
 import { OfficeModule } from '../office/office.module';
@@ -18,7 +18,7 @@ import { UserService } from './user.service';
     RedisModule,
     GRoleModule,
     OfficeModule,
-    OfficeModule,
+    GOfficeModule,
   ],
   controllers: [UserController],
   exports: [UserService],
