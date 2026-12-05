@@ -133,6 +133,8 @@ export class AccountRepository extends BaseRepository<typeof Accounts> {
       });
     }
 
+    const now = new Date();
+
     return {
       ...data,
       id: uuidv7(),
@@ -140,6 +142,8 @@ export class AccountRepository extends BaseRepository<typeof Accounts> {
       status: data.status || AccountStatus.PendingApproval,
       lienAmount: data.lienAmount || 0n,
       bookBalance: data.bookBalance || 0n,
+      createdAt: now,
+      updatedAt: now,
     };
   }
 }

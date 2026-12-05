@@ -774,6 +774,7 @@ export class GLedgerService {
               product: productItems.get(account.productId),
               accountDetails: accountDetailItems.get(account.id),
               account,
+              officeId: isDebitLeg ? officeId : null,
               tx,
             });
 
@@ -996,6 +997,7 @@ export class GLedgerService {
               // second account iteration: populate the remaining side directly...
               if (isDebitLeg) {
                 transactionItems[0].senderAccountId = account.id;
+                transactionItems[0].officeId = officeId ?? account.officeId;
               } else {
                 transactionItems[0].receiverAccountId = account.id;
               }
@@ -1015,7 +1017,9 @@ export class GLedgerService {
                 ? payload.referenceNumber
                 : `${payload.referenceNumber}_${isDebitLeg ? 'DR' : 'CR'}_${account.id}`,
               narration: payload.comments,
-              officeId,
+              officeId: isDebitLeg
+                ? (officeId ?? account.officeId)
+                : account.officeId,
               createdBy: userId,
               approvedBy: userId,
               createdAt: transactionAt,

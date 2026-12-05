@@ -1,5 +1,5 @@
 {
-  "id": "a3743832-a4cd-4617-93f2-c4f6e7568224",
+  "id": "e9440c65-d150-4796-bc08-6a7f909c5f59",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -2671,7 +2671,7 @@
         },
         "parent_id": {
           "name": "parent_id",
-          "type": "varchar(36)",
+          "type": "integer",
           "primaryKey": false,
           "notNull": false
         },
@@ -2698,6 +2698,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "varchar(36)",
+          "primaryKey": false,
+          "notNull": true
         },
         "deleted_at": {
           "name": "deleted_at",
@@ -2742,6 +2748,22 @@
           "method": "btree",
           "with": {}
         },
+        "idx_offices_tenant_single_hq": {
+          "name": "idx_offices_tenant_single_hq",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"offices\".\"is_head_office\" = true AND \"offices\".\"parent_id\" IS NULL AND \"offices\".\"deleted_at\" IS NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "idx_offices_tenant": {
           "name": "idx_offices_tenant",
           "columns": [
@@ -2765,6 +2787,19 @@
           "tableTo": "businesses",
           "columnsFrom": [
             "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "offices_created_by_users_id_fk": {
+          "name": "offices_created_by_users_id_fk",
+          "tableFrom": "offices",
+          "tableTo": "users",
+          "columnsFrom": [
+            "created_by"
           ],
           "columnsTo": [
             "id"
@@ -2806,7 +2841,7 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true,
-          "default": "'{\"customer\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"kyc\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"product\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"account\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"transaction\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"lien\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"loan\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"disburse\":false,\"repay\":false,\"approve\":false},\"ledger\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"office\":{\"view\":false,\"create\":false,\"edit\":false},\"team\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"role\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"api\":{\"view\":false,\"create\":false,\"deactivate\":false,\"edit\":false,\"approve\":false},\"configuration\":{\"view\":false,\"create\":false,\"deactivate\":false,\"edit\":false,\"approve\":false}}'::jsonb"
+          "default": "'{\"customer\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"kyc\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"product\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"account\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"transaction\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"lien\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"loan\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"disburse\":false,\"repay\":false,\"approve\":false},\"ledger\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"office\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false},\"team\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"role\":{\"view\":false,\"create\":false,\"edit\":false,\"deactivate\":false,\"approve\":false},\"api\":{\"view\":false,\"create\":false,\"deactivate\":false,\"edit\":false,\"approve\":false},\"configuration\":{\"view\":false,\"create\":false,\"deactivate\":false,\"edit\":false,\"approve\":false}}'::jsonb"
         },
         "status": {
           "name": "status",
@@ -3590,6 +3625,196 @@
           ]
         }
       },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.user_offices": {
+      "name": "user_offices",
+      "schema": "",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "varchar(36)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "office_id": {
+          "name": "office_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "varchar(36)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "idx_user_offices_tenant_user_office_active": {
+          "name": "idx_user_offices_tenant_user_office_active",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "office_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"user_offices\".\"deleted_at\" IS NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_user_offices_tenant_user": {
+          "name": "idx_user_offices_tenant_user",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_user_offices_tenant_office": {
+          "name": "idx_user_offices_tenant_office",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "office_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "user_offices_tenant_id_businesses_id_fk": {
+          "name": "user_offices_tenant_id_businesses_id_fk",
+          "tableFrom": "user_offices",
+          "tableTo": "businesses",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "user_offices_user_id_users_id_fk": {
+          "name": "user_offices_user_id_users_id_fk",
+          "tableFrom": "user_offices",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "user_offices_office_id_offices_id_fk": {
+          "name": "user_offices_office_id_offices_id_fk",
+          "tableFrom": "user_offices",
+          "tableTo": "offices",
+          "columnsFrom": [
+            "office_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "user_offices_created_by_users_id_fk": {
+          "name": "user_offices_created_by_users_id_fk",
+          "tableFrom": "user_offices",
+          "tableTo": "users",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "user_offices_tenant_id_user_id_office_id_pk": {
+          "name": "user_offices_tenant_id_user_id_office_id_pk",
+          "columns": [
+            "tenant_id",
+            "user_id",
+            "office_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false

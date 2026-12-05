@@ -57,15 +57,44 @@ export abstract class BaseRepository<TTable extends PgTable> {
     data: Omit<TTable['_']['inferInsert'], 'id'> & { id?: string },
     tx?: DBTransaction,
   ): Promise<TTable['_']['inferSelect'] | null> {
-    const client = this.getClient(tx);
-    const transformData = await this.transformAndValidate(data);
+    try {
+      const client = this.getClient(tx);
+      const transformData = await this.transformAndValidate(data);
 
-    const result = await client
-      .insert(this.table)
-      .values(transformData)
-      .returning();
+      const result = await client
+        .insert(this.table)
+        .values(transformData)
+        .returning();
 
-    return result[0] || null;
+      return result[0] || null;
+    } catch (error) {
+      this.throwDbError(error);
+    }
+  }
+
+  async createMany(
+    data: Array<Omit<TTable['_']['inferInsert'], 'id'> & { id?: string }>,
+    tx?: DBTransaction,
+  ): Promise<Array<TTable['_']['inferSelect']>> {
+    try {
+      if (data.length === 0) {
+        return [];
+      }
+
+      const client = this.getClient(tx);
+      const transformedRows = await Promise.all(
+        data.map((item) => this.transformAndValidate(item)),
+      );
+
+      const result = await client
+        .insert(this.table)
+        .values(transformedRows as Array<TTable['_']['inferInsert']>)
+        .returning();
+
+      return result;
+    } catch (error) {
+      this.throwDbError(error);
+    }
   }
 
   async findOne<S extends Record<string, any> = never>(
@@ -192,22 +221,26 @@ export abstract class BaseRepository<TTable extends PgTable> {
     data: Partial<TTable['_']['inferInsert']>,
     tx?: DBTransaction,
   ): Promise<T | null> {
-    const client = this.getClient(tx);
+    try {
+      const client = this.getClient(tx);
 
-    const results = await client
-      .update(this.table as any)
-      .set({
-        ...data,
-        updatedAt: new Date(), // TODO: Triggers
-      })
-      .where(where)
-      .returning();
+      const results = await client
+        .update(this.table as any)
+        .set({
+          ...data,
+          updatedAt: new Date(), // TODO: Triggers
+        })
+        .where(where)
+        .returning();
 
-    if (!results || results.length === 0) {
-      return null;
+      if (!results || results.length === 0) {
+        return null;
+      }
+
+      return results[0] as T;
+    } catch (error) {
+      this.throwDbError(error);
     }
-
-    return results[0] as T;
   }
 
   async delete(where: SQL, tx?: DBTransaction) {
@@ -237,6 +270,10 @@ export abstract class BaseRepository<TTable extends PgTable> {
       .limit(1);
 
     return result.length > 0;
+  }
+
+  throwDbError(error: unknown, payload?: Record<string, any>): never {
+    throw error;
   }
 
   protected getClient(tx?: DBTransaction): DatabaseClient {

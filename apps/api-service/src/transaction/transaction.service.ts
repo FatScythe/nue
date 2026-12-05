@@ -18,7 +18,12 @@ import {
 } from '@libs/database';
 import * as schema from '@libs/database/drizzle/schemas';
 //libs...
-import { Calculator, TransferPayload, type CoreReqUser } from '@libs/common';
+import {
+  Calculator,
+  isDefined,
+  TransferPayload,
+  type CoreReqUser,
+} from '@libs/common';
 import { GAccountService, GLedgerService } from '@libs/modules';
 
 import { ApiErrorCode } from '../common/enums';
@@ -80,7 +85,7 @@ export class TransactionService {
     dto: AccountToAccountTransferDto,
     user: CoreReqUser,
   ) {
-    const { tenantId, id: userId } = user;
+    const { tenantId, id: userId, officeId } = user;
 
     if (dto.senderAccountId === dto.receiverAccountId) {
       throw new ApiException(
@@ -107,6 +112,16 @@ export class TransactionService {
         ApiErrorCode.BadRequest,
         'invalid sender account',
         { error_code: 'TAA001' },
+      );
+    }
+
+    if (isDefined<number>(officeId) && senderAcc.officeId !== officeId) {
+      throw new ApiException(
+        ApiErrorCode.AccessForbidden,
+        'account does not belong to the specified office',
+        {
+          error_code: 'OFFICE_ACCESS_DENIED',
+        },
       );
     }
 
@@ -161,7 +176,11 @@ export class TransactionService {
         referenceNumber: dto.reference,
         ...(feeGlId && { fee: { amountMajor: feeAmountMajor, glId: feeGlId } }),
       },
-      { officeId: senderAcc.officeId, tenantId: senderAcc.tenantId, userId },
+      {
+        officeId: officeId ?? senderAcc.officeId,
+        tenantId: senderAcc.tenantId,
+        userId,
+      },
     );
 
     return {
@@ -177,7 +196,7 @@ export class TransactionService {
     dto: AccountGlTransferDto,
     user: CoreReqUser,
   ) {
-    const { tenantId, id: userId } = user;
+    const { tenantId, id: userId, officeId } = user;
     const isAccountToGl = dto.direction === TransferDirection.AccountToGl;
     const amountMajor = dto.amount;
 
@@ -251,6 +270,16 @@ export class TransactionService {
         amountMinor: this.calc.toMinor(amountMajor),
         entryType: 'debit',
       });
+
+      if (isDefined<number>(officeId) && account.officeId !== officeId) {
+        throw new ApiException(
+          ApiErrorCode.AccessForbidden,
+          'account does not belong to the specified office',
+          {
+            error_code: 'OFFICE_ACCESS_DENIED',
+          },
+        );
+      }
     }
 
     // build leg payload and delegate posting...
@@ -271,7 +300,11 @@ export class TransactionService {
         operationType: isAccountToGl ? 'debit' : 'credit',
         referenceNumber: dto.reference,
       },
-      { officeId: account.officeId, tenantId: account.tenantId, userId },
+      {
+        officeId: officeId ?? account.officeId,
+        tenantId: account.tenantId,
+        userId,
+      },
     );
 
     return {

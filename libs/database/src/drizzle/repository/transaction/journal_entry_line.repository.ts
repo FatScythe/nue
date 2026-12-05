@@ -77,12 +77,14 @@ export class JournalEntryLineRepository extends BaseRepository<
       });
     }
 
+    const now = new Date();
     return {
       ...data,
       id: data.id || uuidv7(),
       debit: debitVal,
       credit: creditVal,
       description: description ? description.trim() : null,
+      createdAt: now,
     };
   }
 

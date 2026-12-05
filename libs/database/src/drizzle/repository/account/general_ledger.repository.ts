@@ -45,6 +45,7 @@ export class GeneralLedgerRepository extends BaseRepository<
       module: 'GENERAL_LEDGER',
     });
   }
+
   async transformAndValidate(
     data: typeof GeneralLedgers.$inferInsert,
   ): Promise<typeof GeneralLedgers.$inferInsert> {
@@ -92,12 +93,16 @@ export class GeneralLedgerRepository extends BaseRepository<
       throw this.buildError({ message: 'Creator User ID is required' });
     }
 
+    const now = new Date();
+
     return {
       ...data,
       id: data.id || uuidv7(),
       status: data.status || GlStatus.Active,
       name: name.trim(),
       code: code.trim(),
+      createdAt: now,
+      updatedAt: now,
     };
   }
 

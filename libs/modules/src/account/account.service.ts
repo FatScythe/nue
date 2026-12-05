@@ -25,7 +25,7 @@ import {
   SavingsDetails,
 } from '@libs/database';
 import * as schema from '@libs/database/drizzle/schemas';
-import { Calculator, CoreException } from '@libs/common';
+import { Calculator, CoreException, isDefined } from '@libs/common';
 
 import { GMiscService } from '../misc/misc.service';
 
@@ -223,6 +223,7 @@ export class GAccountService {
   async resolveAccountDetailsWithConfig(params: {
     accountId: string;
     tenantId: number;
+    officeId: number | null;
     account?: Pick<
       typeof Accounts.$inferSelect,
       | 'id'
@@ -232,6 +233,7 @@ export class GAccountService {
       | 'status'
       | 'type'
       | 'tenantId'
+      | 'officeId'
     > &
       Partial<typeof Accounts.$inferSelect>;
     product?: typeof AccountProducts.$inferSelect | null;
@@ -241,7 +243,7 @@ export class GAccountService {
       | null;
     tx: DbClient;
   }) {
-    const { accountId, tenantId, tx } = params;
+    const { accountId, tenantId, officeId, tx } = params;
     const dbClient = tx as unknown as NodePgDatabase<typeof schema>;
 
     const protectedFields = new Set(ACCOUNT_PRODUCT_PROTECTED_FIELDS);
@@ -292,6 +294,14 @@ export class GAccountService {
         code: 'RADC001',
         message: 'invalid account',
         httpStatus: HttpStatus.NOT_FOUND,
+      });
+    }
+
+    if (isDefined<number>(officeId) && resolvedAccount.officeId !== officeId) {
+      this.throwError({
+        code: 'OFFICE_ACCESS_DENIED',
+        message: 'account does not belong to the specified office',
+        httpStatus: HttpStatus.FORBIDDEN,
       });
     }
 
@@ -859,7 +869,7 @@ export class GAccountService {
       tenantId: number;
       customerId: string;
       accountName: string;
-      officeId?: number;
+      officeId: number | null;
       userId: string;
       productId: string;
       productType: AccountProductType;

@@ -159,7 +159,7 @@ export const isDefined = <T = any>(variable: any): variable is T => {
   return false;
 };
 
-export const isNumber = (str: any) => {
+export const isNumber = (str: any): str is number => {
   if (!isDefined(str)) return false;
 
   return !isNaN(parseFloat(str)) && !isNaN(str - 0);

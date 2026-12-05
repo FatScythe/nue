@@ -10,6 +10,7 @@ import {
   OtpTokenMetadata,
   RedisService,
   TokenType,
+  UserOffices,
   UserRepository,
   Users,
   UserStatus,
@@ -17,6 +18,7 @@ import {
 } from '@libs/database';
 import { TokenSessionService } from '@libs/token';
 import { PortalReqUser, randomHash } from '@libs/common';
+import { GOfficeService } from '@libs/modules';
 import {
   BackgroundProcess,
   EmailWorkerJobEnum,
@@ -32,6 +34,7 @@ import {
   ForgotPasswordDto,
   LoginDto,
   ResetPasswordDto,
+  SwitchOfficeDto,
 } from './dto';
 
 @Injectable()
@@ -51,7 +54,12 @@ export class AuthService {
     private readonly jwtService: JwtService,
     private readonly tokenService: TokenSessionService,
     private readonly backgroundProcess: BackgroundProcess,
+    private readonly gOfficeService: GOfficeService,
   ) {}
+
+  private get db() {
+    return this.userRepo.dbClient;
+  }
 
   private throwClientError(data: {
     message: string;
@@ -126,6 +134,7 @@ export class AuthService {
       emailAddress: userRole.emailAddress,
       role,
       tenantId: userRole.tenantId,
+      officeId: userRole.officeId,
       jti: null,
     };
 
@@ -519,6 +528,121 @@ export class AuthService {
     };
   }
 
+  async switchOffice({
+    dto,
+    user,
+    res,
+  }: {
+    dto: SwitchOfficeDto;
+    user: PortalReqUser;
+    res: Response;
+  }) {
+    const tenantId = user.tenantId!;
+    const nextOfficeId = dto.officeId ?? null;
+
+    // fetch current persisted user record to check actual Users.officeId...
+    const dbUser = await this.userRepo.findOne({
+      where: eq(Users.id, user.sub),
+      selectFn: (table) => ({
+        id: table.id,
+        tenantId: table.tenantId,
+        officeId: table.tenantId,
+      }),
+    });
+
+    if (!dbUser || dbUser.tenantId !== tenantId) {
+      this.throwClientError({
+        message: 'Invalid Credentials',
+        code: 'SWO001',
+        httpStatus: HttpStatus.UNAUTHORIZED,
+      });
+    }
+
+    // switching to "All Branches" (null) is only allowed if persisted Users.officeId is null...
+    if (nextOfficeId === null && dbUser.officeId != null) {
+      this.throwClientError({
+        message:
+          'Cannot switch to All Branches when user is assigned to a specific office',
+        code: 'SWO003',
+        details: { currentOfficeId: dbUser.officeId },
+        httpStatus: HttpStatus.FORBIDDEN,
+      });
+    }
+
+    const officesMap = await this.gOfficeService.getTenantOffices(
+      tenantId,
+      this.db,
+      this.redisService,
+    );
+
+    if (nextOfficeId !== null) {
+      const targetOffice = officesMap.get(nextOfficeId);
+
+      if (!targetOffice) {
+        this.throwClientError({
+          message: `Office ${nextOfficeId} not found`,
+          code: 'SWO001',
+          details: { officeId: nextOfficeId },
+          httpStatus: HttpStatus.NOT_FOUND,
+        });
+      }
+
+      const [assigned] = await this.db
+        .select({ officeId: UserOffices.officeId })
+        .from(UserOffices)
+        .where(
+          and(
+            eq(UserOffices.tenantId, tenantId),
+            eq(UserOffices.userId, user.sub),
+            eq(UserOffices.officeId, nextOfficeId),
+            isNull(UserOffices.deletedAt),
+          ),
+        )
+        .limit(1);
+
+      if (!assigned) {
+        this.throwClientError({
+          message: `You do not have active access to office ${nextOfficeId}`,
+          code: 'AHS003',
+          details: { officeId: nextOfficeId },
+          httpStatus: HttpStatus.FORBIDDEN,
+        });
+      }
+    }
+
+    const existingSession = user.jti
+      ? await this.tokenService.verifyToken(user.jti, [TokenType.Session])
+      : null;
+
+    const rememberMe = Boolean(existingSession?.metadata?.rememberMe);
+
+    if (user.jti) {
+      await this.tokenService.deleteToken(user.jti, [TokenType.Session]);
+    }
+
+    const updatedUser: PortalReqUser = {
+      ...user,
+      firstName: user.firstName ?? existingSession?.metadata?.firstName,
+      lastName: user.lastName ?? existingSession?.metadata?.lastName,
+      middleName: user.middleName ?? existingSession?.metadata?.middleName,
+      officeId: nextOfficeId,
+    };
+
+    await this.attachCookiesToResponse({
+      res,
+      user: updatedUser,
+      rememberMe,
+    });
+
+    return {
+      officeId: nextOfficeId,
+      officeName: this.gOfficeService.resolveOfficeName(
+        nextOfficeId,
+        officesMap,
+      ),
+    };
+  }
+
   async attachCookiesToResponse({
     res,
     user,
@@ -546,7 +670,13 @@ export class AuthService {
       expiresIn: refreshTokenExpiry,
       metadata: {
         rememberMe,
+        emailAddress: user.emailAddress,
+        firstName: user.firstName || null,
+        lastName: user.lastName || null,
+        middleName: user.middleName || null,
+        status: user.status,
         role: user.role,
+        officeId: user.officeId,
         tenantId: user.tenantId,
       },
       customToken: randomHash(40),
@@ -557,6 +687,7 @@ export class AuthService {
       status: user.status,
       emailAddress: user.emailAddress,
       tenantId: user.tenantId,
+      officeId: user.officeId,
       role: user.role,
       jti,
     };

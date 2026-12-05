@@ -84,6 +84,7 @@ export class UserRepository extends BaseRepository<typeof Users> {
           permissions: Roles.permissions,
         },
         tenantId: Users.tenantId,
+        officeId: Users.officeId,
       })
       .from(Users)
       .innerJoin(Roles, eq(Users.roleId, Roles.id))
@@ -108,6 +109,7 @@ export class UserRepository extends BaseRepository<typeof Users> {
         type: Users.type,
         scopes: Users.scopes,
         tenantId: Users.tenantId,
+        officeId: Users.officeId,
       })
       .from(Users)
       .where(where)

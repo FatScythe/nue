@@ -3,6 +3,7 @@ import { HEAD_OFFICE_FIXTURE } from '../fixtures/office.fixture';
 
 export interface SeedOfficePayload {
   businessId: number;
+  userId: string;
 }
 
 export async function seedOffices(tx: any, payload: SeedOfficePayload) {
@@ -10,6 +11,7 @@ export async function seedOffices(tx: any, payload: SeedOfficePayload) {
     .insert(schema.Offices)
     .values({
       tenantId: payload.businessId,
+      createdBy: payload.userId,
       ...HEAD_OFFICE_FIXTURE,
     })
     .onConflictDoUpdate({

@@ -182,6 +182,7 @@ export class LoanProcessor extends BaseWorkerHost {
           tenantId,
           account: accountDetail,
           accountDetails: loanDetail,
+          officeId: accountDetail.officeId,
           tx,
         });
 
@@ -260,6 +261,7 @@ export class LoanProcessor extends BaseWorkerHost {
         accountId: repaymentAccount.id,
         tenantId,
         account: repaymentAccount,
+        officeId: repaymentAccount.officeId,
         tx,
       });
 

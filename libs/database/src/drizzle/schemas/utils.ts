@@ -135,6 +135,7 @@ export const DEFAULT_PERMISSION = {
     view: false,
     create: false,
     edit: false,
+    deactivate: false,
   },
   [Resources.Team]: {
     view: false,

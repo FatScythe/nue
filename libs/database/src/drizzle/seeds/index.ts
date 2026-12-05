@@ -71,6 +71,7 @@ async function runSeeds() {
       const office = await runSeedTask('Head Office', () =>
         seedOffices(tx, {
           businessId: business.id,
+          userId: humanUser.id,
         }),
       );
 

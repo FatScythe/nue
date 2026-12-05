@@ -8,4 +8,5 @@ export type CoreReqUser = {
   type: UserType;
   scopes: ApiScope[] | null;
   tenantId: number | null;
+  officeId: number | null;
 };

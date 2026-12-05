@@ -119,6 +119,7 @@ export class KycTierRepository extends BaseRepository<typeof schema.KycTiers> {
       (a, b) => a.order - b.order,
     );
 
+    const now = new Date();
     return {
       ...data,
       id: data.id || uuidv7(),
@@ -131,6 +132,8 @@ export class KycTierRepository extends BaseRepository<typeof schema.KycTiers> {
       ...(monthlyTransactionLimit !== undefined && { monthlyTransactionLimit }),
       ...(maxBalanceLimit !== undefined && { maxBalanceLimit }),
       isActive: data.isActive ?? true,
+      createdAt: now,
+      updatedAt: now,
     };
   }
 }

@@ -11,6 +11,7 @@ export type PortalReqUser = {
     permissions: RolePermissions;
   } | null;
   tenantId: number | null;
+  officeId: number | null;
   jti: string | null;
   // 👇🏾 only  available on endpoint with @PermissionGuard()
   firstName?: string;

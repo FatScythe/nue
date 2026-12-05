@@ -57,10 +57,14 @@ export class LienRepository extends BaseRepository<typeof Liens> {
     if (!createdBy)
       throw this.buildError({ message: 'creator user id is required' });
 
+    const now = new Date();
+
     return {
       ...data,
       id: uuidv7(),
       status: data.status || LienStatus.Active,
+      createdAt: now,
+      updatedAt: now,
     };
   }
 }

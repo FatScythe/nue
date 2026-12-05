@@ -1,11 +1,11 @@
 import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 
 import { Resources } from '@libs/database';
-import { ParseUUID, type PortalReqUser } from '@libs/common';
+import { ParseNumStr, ParseUUID, type PortalReqUser } from '@libs/common';
 
 import { Authorize } from '../auth/decorator';
 import { GetUser } from '../common/decorators';
-import { GetAllUsersDto, InviteUserDto } from './dto';
+import { AssignUserOfficesDto, GetAllUsersDto, InviteUserDto } from './dto';
 import { UserService } from './user.service';
 
 @Controller('users')
@@ -88,4 +88,50 @@ export class UserController {
   // ) {
   //   return this.userService.deleteUser(userId, user);
   // }
+
+  @Post('offices')
+  async getCurrentUserOffices(@GetUser() user: PortalReqUser) {
+    return this.userService.getUserOffices(user.sub, user);
+  }
+
+  @Post(':userId/offices')
+  @Authorize(Resources.Team, 'view')
+  async getUserOffices(
+    @Param('userId', ParseUUID) targetUserId: string,
+    @GetUser() user: PortalReqUser,
+  ) {
+    return this.userService.getUserOffices(targetUserId, user);
+  }
+
+  @Post(':userId/offices')
+  @Authorize(Resources.Team, 'edit')
+  async assignUserOffices(
+    @Param('userId', ParseUUID) userId: string,
+    @Body() dto: AssignUserOfficesDto,
+    @GetUser() user: PortalReqUser,
+  ) {
+    return this.userService.assignUserOffices(
+      {
+        userId,
+        officeIds: dto.officeIds,
+      },
+      user,
+    );
+  }
+
+  @Post(':userId/offices/:officeId/unassign')
+  @Authorize(Resources.Team, 'edit')
+  async unassignUserOffice(
+    @Param('userId', ParseUUID) userId: string,
+    @Param('officeId', ParseNumStr) officeId: number,
+    @GetUser() user: PortalReqUser,
+  ) {
+    return this.userService.unassignUserOffice(
+      {
+        userId,
+        officeId,
+      },
+      user,
+    );
+  }
 }

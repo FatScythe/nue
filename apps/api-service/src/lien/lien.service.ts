@@ -1,23 +1,21 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 
 import { plainToInstance } from 'class-transformer';
 import { and, eq } from 'drizzle-orm';
-import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import moment from 'moment';
 import { uuidv7 } from 'uuidv7';
 
 import {
   Accounts,
   AccountStatus,
-  DATABASE_CONNECTION,
   LienRepository,
   Liens,
   LienStatus,
 } from '@libs/database';
-import * as schema from '@libs/database/drizzle/schemas';
 import {
   Calculator,
   CoreReqUser,
+  isDefined,
   LIEN_EXPIRATION_SWEEP_HOURS,
 } from '@libs/common';
 import { GAccountService } from '@libs/modules';
@@ -31,16 +29,18 @@ import { PlaceLienDto, PlaceLienRespDto } from './dto';
 @Injectable()
 export class LienService {
   constructor(
-    @Inject(DATABASE_CONNECTION)
-    private readonly db: NodePgDatabase<typeof schema>,
     private readonly lienRepo: LienRepository,
     private readonly calc: Calculator,
     private readonly backgroundProcess: BackgroundProcess,
     private readonly gAccountService: GAccountService,
   ) {}
 
+  private get db() {
+    return this.lienRepo.dbClient;
+  }
+
   async placeLien(dto: PlaceLienDto, user: CoreReqUser) {
-    const { id: userId, tenantId } = user;
+    const { id: userId, tenantId, officeId } = user;
 
     const lienAmountMajor = dto.amount;
 
@@ -95,6 +95,16 @@ export class LienService {
           ApiErrorCode.BadRequest,
           'account is not active',
           { error_code: 'PLI004' },
+        );
+      }
+
+      if (isDefined<number>(officeId) && account.officeId !== officeId) {
+        throw new ApiException(
+          ApiErrorCode.AccessForbidden,
+          'account does not belong to the specified office',
+          {
+            error_code: 'OFFICE_ACCESS_DENIED',
+          },
         );
       }
 
@@ -195,7 +205,7 @@ export class LienService {
   }
 
   async releaseLien(lienId: string, user: CoreReqUser) {
-    const { tenantId } = user;
+    const { tenantId, officeId } = user;
 
     const transactionAt = new Date();
     await this.db.transaction(async (tx) => {
@@ -249,6 +259,16 @@ export class LienService {
           'associated account not found',
           {
             error_code: 'RLI003',
+          },
+        );
+      }
+
+      if (isDefined<number>(officeId) && account.officeId !== officeId) {
+        throw new ApiException(
+          ApiErrorCode.AccessForbidden,
+          'account does not belong to the specified office',
+          {
+            error_code: 'OFFICE_ACCESS_DENIED',
           },
         );
       }

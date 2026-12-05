@@ -54,10 +54,14 @@ export class TransactionRepository extends BaseRepository<typeof Transactions> {
     if (!createdBy)
       throw this.buildError({ message: 'creator user id is required' });
 
+    const now = new Date();
+
     return {
       ...data,
       id: id || uuidv7(),
       status: data.status || TransactionStatus.PendingApproval,
+      createdAt: now,
+      updatedAt: now,
     };
   }
 }

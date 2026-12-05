@@ -1,11 +1,13 @@
 import { Transform } from 'class-transformer';
 import {
   IsEmail,
+  IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
   IsUUID,
   Length,
+  Min,
 } from 'class-validator';
 
 export class InviteUserDto {
@@ -35,4 +37,8 @@ export class InviteUserDto {
   @IsString()
   @IsUUID(7)
   roleId: string;
+
+  @IsInt()
+  @Min(1)
+  officeId?: number;
 }

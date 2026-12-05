@@ -77,11 +77,15 @@ export class AccountProductRepository extends BaseRepository<
       });
     }
 
+    const now = new Date();
+
     return {
       ...data,
       id: data.id || uuidv7(),
       name: name.trim(),
       code: code.trim(),
+      createdAt: now,
+      updatedAt: now,
     };
   }
 

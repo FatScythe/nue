@@ -4,6 +4,7 @@ import { JwtModule } from '@nestjs/jwt';
 
 import { DatabaseModule, RedisModule } from '@libs/database';
 import { TokenModule } from '@libs/token';
+import { GOfficeModule } from '@libs/modules';
 import { BackgroundProcessModule } from '@libs/background-process';
 
 import { UserModule } from '../user/user.module';
@@ -19,6 +20,7 @@ import { CookieGuard, PermissionGuard } from './guards';
     BackgroundProcessModule,
     TokenModule,
     UserModule,
+    GOfficeModule,
   ],
   controllers: [AuthController],
   providers: [

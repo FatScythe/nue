@@ -5,6 +5,7 @@ import { TokenModule } from '@libs/token';
 import { GRoleModule, GUserModule } from '@libs/modules';
 import { BackgroundProcessModule } from '@libs/background-process';
 
+import { OfficeModule } from '../office/office.module';
 import { UserController } from './user.controller';
 import { UserService } from './user.service';
 
@@ -16,6 +17,8 @@ import { UserService } from './user.service';
     GUserModule,
     RedisModule,
     GRoleModule,
+    OfficeModule,
+    OfficeModule,
   ],
   controllers: [UserController],
   exports: [UserService],

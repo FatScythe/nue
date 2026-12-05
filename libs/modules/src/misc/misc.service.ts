@@ -42,10 +42,10 @@ export class GMiscService {
   async resolveOfficeId(
     dbClient: DbClient,
     tenantId: number,
-    officeId?: number,
+    officeId: number | null,
   ): Promise<number> {
     // verify explicit office belongs to tenant...
-    if (officeId !== undefined) {
+    if (officeId !== null) {
       const [office] = await dbClient
         .select({ id: Offices.id })
         .from(Offices)

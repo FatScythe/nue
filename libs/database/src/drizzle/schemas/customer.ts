@@ -24,6 +24,15 @@ import { Offices } from './office';
 import { Users } from './user';
 import { customerTierEnum, customerTypeEnum } from './utils';
 
+// customers idx && contraints...
+export const IDX_UNIQUE_CUSTOMERS_EMAIL_TENANT =
+  'idx_customers_tenant_email_unique';
+export const IDX_UNIQUE_CUSTOMERS_EXTERNALID_TENANT =
+  'idx_customers_tenant_external_id_unique';
+
+export const IDX_CUSTOMERS_STATUS_TENANT = 'idx_customers_tenant_status';
+export const IDX_CUSTOMERS_OFFICE_TENANT = 'idx_customers_tenant_office';
+
 export const customerStatusEnum = pgEnum(
   'customer_status',
   Object.values(CustomerStatus) as [string, ...string[]],
@@ -103,17 +112,17 @@ export const Customers = pgTable(
   (table) => ({
     // enforces uniqueness within the tenant scope...
     tenantExternalIdUniqueIdx: uniqueIndex(
-      'idx_customers_tenant_external_id_unique',
+      IDX_UNIQUE_CUSTOMERS_EXTERNALID_TENANT,
     ).on(table.tenantId, table.externalId),
-    tenantEmailUniqueIdx: uniqueIndex('idx_customers_tenant_email_unique').on(
+    tenantEmailUniqueIdx: uniqueIndex(IDX_UNIQUE_CUSTOMERS_EMAIL_TENANT).on(
       table.tenantId,
       table.emailAddress,
     ),
-    tenantOfficeIdx: index('idx_customers_tenant_office').on(
+    tenantOfficeIdx: index(IDX_CUSTOMERS_OFFICE_TENANT).on(
       table.tenantId,
       table.officeId,
     ),
-    tenantStatusIdx: index('idx_customers_tenant_status').on(
+    tenantStatusIdx: index(IDX_CUSTOMERS_STATUS_TENANT).on(
       table.tenantId,
       table.status,
     ),

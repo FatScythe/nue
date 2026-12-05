@@ -1,8 +1,7 @@
-import { HttpStatus, Inject, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable } from '@nestjs/common';
 
 import { plainToInstance } from 'class-transformer';
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
-import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import moment from 'moment';
 import { uuidv7 } from 'uuidv7';
 
@@ -13,7 +12,6 @@ import {
   AccountStatus,
   ChargeCalculationType,
   ChargeTime,
-  DATABASE_CONNECTION,
   GeneralLedgers,
   GlStatus,
   InterestRateType,
@@ -30,7 +28,7 @@ import {
 } from '@libs/database';
 import * as schema from '@libs/database/drizzle/schemas';
 // libs...
-import { Calculator, CoreReqUser, DATE_FORMAT } from '@libs/common';
+import { Calculator, CoreReqUser, DATE_FORMAT, isDefined } from '@libs/common';
 import { GAccountService } from '@libs/modules';
 
 import { AccountService } from '../account/account.service';
@@ -57,19 +55,25 @@ export class LoanService {
 
   constructor(
     private readonly accountService: AccountService,
-    @Inject(DATABASE_CONNECTION)
-    private readonly db: NodePgDatabase<typeof schema>,
     private readonly accountRepo: AccountRepository,
     private readonly calc: Calculator,
     private readonly transactionService: TransactionService,
     private readonly gAccountService: GAccountService,
   ) {}
 
+  private get db() {
+    return this.accountRepo.dbClient;
+  }
+
   async createLoanAccount(dto: CreateLoanAccountDto, user: CoreReqUser) {
     return await this.accountService.createLoanAccount(dto, user);
   }
 
-  async getLoanAccountDetails(accountId: string, tenantId: number) {
+  async getLoanAccountDetails(
+    accountId: string,
+    tenantId: number,
+    officeId: number | null,
+  ) {
     const data = await this.accountRepo.findOne({
       selectFn: (accountTable) => ({
         account: accountTable,
@@ -84,6 +88,20 @@ export class LoanService {
         query.leftJoin(LoanDetails, eq(LoanDetails.accountId, Accounts.id)),
     });
 
+    if (
+      data?.account &&
+      isDefined<number>(officeId) &&
+      data.account.officeId !== officeId
+    ) {
+      throw new ApiException(
+        ApiErrorCode.AccessForbidden,
+        'account does not belong to the specified office',
+        {
+          error_code: 'OFFICE_ACCESS_DENIED',
+        },
+      );
+    }
+
     return data;
   }
 
@@ -95,6 +113,7 @@ export class LoanService {
     user: CoreReqUser,
   ): Promise<SingleLoanRespDto> {
     const tenantId = user.tenantId!;
+    const officeId = user.officeId;
 
     // resolve account, product template, and merged loan details...
     const {
@@ -104,6 +123,7 @@ export class LoanService {
     } = await this.gAccountService.resolveAccountDetailsWithConfig({
       accountId,
       tenantId,
+      officeId,
       tx: this.db,
     });
 
@@ -563,7 +583,12 @@ export class LoanService {
    * approve a pending loan application
    */
   async approveLoan(accountId: string, dto: ApproveLoanDto, user: CoreReqUser) {
-    const result = await this.getLoanAccountDetails(accountId, user.tenantId!);
+    const officeId = user.officeId;
+    const result = await this.getLoanAccountDetails(
+      accountId,
+      user.tenantId!,
+      officeId,
+    );
 
     const accountData = result?.account;
     const loanDetails = result?.loanDetails;
@@ -638,7 +663,12 @@ export class LoanService {
    * decline a pending loan application
    */
   async declineLoan(accountId: string, dto: DeclineLoanDto, user: CoreReqUser) {
-    const result = await this.getLoanAccountDetails(accountId, user.tenantId!);
+    const officeId = user.officeId;
+    const result = await this.getLoanAccountDetails(
+      accountId,
+      user.tenantId!,
+      officeId,
+    );
 
     const accountData = result?.account;
     const loanDetails = result?.loanDetails;
@@ -685,7 +715,12 @@ export class LoanService {
   }
 
   async undoApproval(accountId: string, user: CoreReqUser) {
-    const result = await this.getLoanAccountDetails(accountId, user.tenantId!);
+    const officeId = user.officeId;
+    const result = await this.getLoanAccountDetails(
+      accountId,
+      user.tenantId!,
+      officeId,
+    );
 
     const accountData = result?.account;
     const loanDetails = result?.loanDetails;
@@ -753,7 +788,7 @@ export class LoanService {
     dto: UpdateLoanDetailsDto;
     user: CoreReqUser;
   }) {
-    const { tenantId } = user;
+    const { tenantId, officeId } = user;
 
     // resolve account, product template, and loan details via GAccountService...
     const {
@@ -763,6 +798,7 @@ export class LoanService {
     } = await this.gAccountService.resolveAccountDetailsWithConfig({
       accountId,
       tenantId: tenantId!,
+      officeId,
       tx: this.db,
     });
 
@@ -983,7 +1019,7 @@ export class LoanService {
     dto: DisburseLoanDto,
     user: CoreReqUser,
   ) {
-    const { tenantId, id: userId } = user;
+    const { tenantId, id: userId, officeId } = user;
     const { disbursementAccountId, repaymentAccountId, disbursementDate } = dto;
 
     // resolve loan account, product template, and merged loan details...
@@ -993,6 +1029,7 @@ export class LoanService {
       loanDetails,
     } = await this.gAccountService.resolveAccountDetailsWithConfig({
       accountId,
+      officeId,
       tenantId: tenantId!,
       tx: this.db,
     });

@@ -1,5 +1,6 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 
+import { isDefined } from 'class-validator';
 import { and, eq, isNull, or } from 'drizzle-orm';
 import momenttz from 'moment-timezone';
 import ms from 'ms';
@@ -15,6 +16,7 @@ import {
   RoleRepository,
   Roles,
   TokenType,
+  UserOffices,
   UserRepository,
   Users,
   UserStatus,
@@ -25,9 +27,10 @@ import {
   calculatePaginationMeta,
   Environment,
   getCacheTimeBucket,
+  isNumber,
   PortalReqUser,
 } from '@libs/common';
-import { GRoleService, GUserService } from '@libs/modules';
+import { GOfficeService, GRoleService, GUserService } from '@libs/modules';
 import {
   BackgroundProcess,
   EmailWorkerJobEnum,
@@ -36,6 +39,7 @@ import { EmailTemplates } from '@libs/email';
 
 import { ClientException } from '../common/exceptions';
 import { configuration } from '../config';
+import { UserOfficeService } from '../office/services/user-office.service';
 import { GetAllUsersDto, InviteUserDto } from './dto';
 
 @Injectable()
@@ -48,6 +52,8 @@ export class UserService {
     private readonly gUserService: GUserService,
     private readonly gRoleService: GRoleService,
     private readonly redisService: RedisService,
+    private readonly userOfficeService: UserOfficeService,
+    private readonly gOfficeService: GOfficeService,
   ) {}
 
   private throwClientError(data: {
@@ -62,6 +68,10 @@ export class UserService {
       data.details,
       data.httpStatus ?? HttpStatus.BAD_REQUEST,
     );
+  }
+
+  private get db() {
+    return this.userRepo.dbClient;
   }
 
   async getCurrentUser(user: PortalReqUser) {
@@ -138,7 +148,7 @@ export class UserService {
       return true;
     }
 
-    const isValidToken = this.verifyTotp({ otpSecret: secret, token });
+    const isValidToken = this.verifyTotp({ otpSecret: secret!, token });
 
     if (!isValidToken) {
       this.throwClientError({
@@ -189,10 +199,15 @@ export class UserService {
   }
 
   async inviteTeamMember(dto: InviteUserDto, adminUser: PortalReqUser) {
+    const tenantId = adminUser.tenantId!;
+
+    // use explicit dto.officeId when provided; otherwise inherit adminUser.officeId...
+    const officeId = dto.officeId ?? adminUser.officeId;
+
     const emailExist = await this.userRepo.exists(
       and(
         eq(Users.emailAddress, dto.emailAddress),
-        eq(Users.tenantId, adminUser.tenantId!),
+        eq(Users.tenantId, tenantId),
       ),
     );
 
@@ -207,7 +222,7 @@ export class UserService {
       and(
         eq(Roles.id, dto.roleId),
         isNull(Roles.deletedAt),
-        or(eq(Roles.tenantId, adminUser.tenantId!), isNull(Roles.tenantId)),
+        or(eq(Roles.tenantId, tenantId), isNull(Roles.tenantId)),
       ),
     );
 
@@ -217,18 +232,55 @@ export class UserService {
 
     const newUserId = uuidv7();
 
-    // insert new user with null password & null otpKey
-    await this.userRepo.create({
-      id: newUserId,
-      type: UserType.Human,
-      tenantId: adminUser.tenantId!,
-      emailAddress: dto.emailAddress,
-      firstName: dto.firstName,
-      ...(dto.middleName && { otherNames: dto.middleName }),
-      lastName: dto.lastName,
-      roleId: dto.roleId,
-      status: UserStatus.Pending,
-      createdBy: adminUser.sub,
+    await this.db.transaction(async (tx) => {
+      // insert new user with null password & null otpKey...
+      const createdUser = await this.userRepo.create(
+        {
+          id: newUserId,
+          type: UserType.Human,
+          tenantId,
+          emailAddress: dto.emailAddress,
+          firstName: dto.firstName,
+          ...(dto.middleName && { otherNames: dto.middleName }),
+          lastName: dto.lastName,
+          roleId: dto.roleId,
+          status: UserStatus.Pending,
+          createdBy: adminUser.sub,
+          officeId,
+          hashedPassword: null,
+          secretKey: null,
+        },
+        tx,
+      );
+
+      if (isDefined<number>(officeId)) {
+        const now = new Date();
+
+        // Only assert when an explicit dto.officeId is passed
+        const reqOfficeId = dto.officeId;
+
+        if (isNumber(reqOfficeId)) {
+          // check if admin user can manage that office...
+          await this.gOfficeService.assertUserCanManageOffices(
+            {
+              tenantId,
+              userId: adminUser.sub,
+              targetOfficeIds: [reqOfficeId],
+            },
+            tx,
+          );
+        }
+
+        // create user-office record...
+        await tx.insert(UserOffices).values({
+          officeId,
+          tenantId,
+          userId: createdUser.id,
+          createdBy: adminUser.sub,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
     });
 
     // process token and dispatch email via shared helper
@@ -703,7 +755,117 @@ export class UserService {
     };
   }
 
-  setUpAccountLink(token) {
+  async assignUserOffices(
+    payload: { userId: string; officeIds: number[] },
+    adminUser: PortalReqUser,
+  ) {
+    const tenantId = adminUser.tenantId!;
+    const uniqueOfficeIds = Array.from(new Set(payload?.officeIds));
+
+    if (!payload.userId) {
+      this.throwClientError({
+        message: 'Please provide user id',
+        code: 'AUO001',
+        details: { userId: payload.userId },
+      });
+    }
+
+    if (uniqueOfficeIds.length === 0) {
+      this.throwClientError({
+        message: 'Please provide office IDs to assign user',
+        code: 'AUO002',
+        details: { officeIds: payload.officeIds },
+      });
+    }
+
+    // validate that admin user has access to office to assign users to...
+    await this.gOfficeService.assertUserCanManageOffices(
+      {
+        tenantId,
+        userId: adminUser.sub,
+        targetOfficeIds: uniqueOfficeIds,
+      },
+      this.db,
+    );
+
+    await this.userOfficeService.assignUserOffices(payload, adminUser);
+
+    return { message: 'User assigned to office(s) successfully' };
+  }
+
+  async unassignUserOffice(
+    payload: { userId: string; officeId: number },
+    adminUser: PortalReqUser,
+  ) {
+    const tenantId = adminUser.tenantId!;
+
+    if (!payload.userId) {
+      this.throwClientError({
+        message: 'Please provide user id',
+        code: 'UAUO01',
+        details: { userId: payload.userId },
+      });
+    }
+
+    if (!payload.officeId) {
+      this.throwClientError({
+        message: 'Please provide office id to unassign user',
+        code: 'UAUO02',
+        details: { officeId: payload.officeId },
+      });
+    }
+
+    // validate that admin user has access to office to unassign users...
+    await this.gOfficeService.assertUserCanManageOffices(
+      {
+        tenantId,
+        userId: adminUser.sub,
+        targetOfficeIds: [payload.officeId],
+      },
+      this.db,
+    );
+
+    await this.userOfficeService.unassignUserOffice(payload, adminUser);
+
+    return { message: 'User usassigned to office successfully' };
+  }
+
+  async getUserOffices(targetUserId: string, currentUser: PortalReqUser) {
+    const tenantId = currentUser.tenantId!;
+
+    const [assignments, officesMap] = await Promise.all([
+      this.db
+        .select({
+          userId: UserOffices.userId,
+          officeId: UserOffices.officeId,
+          createdAt: UserOffices.createdAt,
+          updatedAt: UserOffices.updatedAt,
+        })
+        .from(UserOffices)
+        .where(
+          and(
+            eq(UserOffices.tenantId, tenantId),
+            eq(UserOffices.userId, targetUserId),
+            isNull(UserOffices.deletedAt),
+          ),
+        ),
+      this.gOfficeService.getTenantOffices(
+        tenantId,
+        this.db,
+        this.redisService,
+      ),
+    ]);
+
+    return assignments.map((item) => ({
+      officeId: item.officeId,
+      officeName: this.gOfficeService.resolveOfficeName(
+        item.officeId,
+        officesMap,
+      ),
+    }));
+  }
+
+  setUpAccountLink(token: string) {
     return `${configuration().frontendDomain}/setup-account?token=${token}`;
   }
 }

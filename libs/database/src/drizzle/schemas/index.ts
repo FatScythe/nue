@@ -14,4 +14,5 @@ export * from './role';
 export * from './savings_detail';
 export * from './transaction';
 export * from './user';
+export * from './user_offices';
 export * from './utils';

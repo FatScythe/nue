@@ -28,3 +28,7 @@ export * from './role/role.service';
 // misc...
 export * from './misc/misc.module';
 export * from './misc/misc.service';
+
+// office...
+export * from './office/office.module';
+export * from './office/office.service';

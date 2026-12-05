@@ -7,6 +7,7 @@ import {
   Post,
   Query,
   Res,
+  UseGuards,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 
@@ -22,7 +23,9 @@ import {
   ForgotPasswordDto,
   LoginDto,
   ResetPasswordDto,
+  SwitchOfficeDto,
 } from './dto';
+import { CookieGuard } from './guards';
 
 @Controller('auth')
 @Public()
@@ -77,8 +80,18 @@ export class AuthController {
     return this.authService.completeUserSetup(token, dto);
   }
 
+  @Post('switch-office')
+  @UseGuards(CookieGuard)
+  async switchOffice(
+    @Body() dto: SwitchOfficeDto,
+    @GetUser() user: PortalReqUser,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return this.authService.switchOffice({ dto, user, res });
+  }
+
   @HttpCode(HttpStatus.OK)
-  @Get('login')
+  @Get('logout')
   logoutUser(
     @GetUser() user: PortalReqUser,
     @Res({ passthrough: true }) response: Response,

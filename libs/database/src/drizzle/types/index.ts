@@ -63,6 +63,7 @@ export type RolePermissions = {
     view: boolean;
     create: boolean;
     edit: boolean;
+    deactivate: boolean;
   };
   [Resources.Team]: {
     view: boolean;

@@ -36,6 +36,7 @@ import {
   calculatePaginationMeta,
   Calculator,
   DATE_FORMAT,
+  isDefined,
   isNumber,
 } from '@libs/common';
 import { PlaceAccountRestrictionDto } from '@libs/common/dto';
@@ -213,7 +214,7 @@ export class AccountService {
               customer.middleName ? ' ' + customer.middleName : ''
             }`,
           customerId: String(customer.id),
-          officeId: Number(customer.officeId),
+          officeId: customer.officeId,
           tenantId: user.tenantId!,
           userId: user.id,
           productId: dto.productId,
@@ -251,7 +252,7 @@ export class AccountService {
             transactionDate: moment(transactionAt).format(DATE_FORMAT),
           },
           {
-            officeId: Number(account.officeId),
+            officeId: customer.officeId,
             tenantId: tenantId,
             userId,
             ...(accountProduct ? { accountProducts: [accountProduct] } : {}),
@@ -288,9 +289,16 @@ export class AccountService {
     user: CoreReqUser,
   ) {
     const tenantId = user.tenantId!;
+    const officeId = user.officeId;
 
     const account = await this.accountRepo.findOne({
-      where: and(eq(Accounts.id, accountId), eq(Accounts.tenantId, tenantId)),
+      where: and(
+        eq(Accounts.id, accountId),
+        eq(Accounts.tenantId, tenantId),
+        ...(isDefined<number>(officeId)
+          ? [eq(Accounts.officeId, officeId)]
+          : []),
+      ),
     });
 
     if (!account) {
@@ -496,7 +504,7 @@ export class AccountService {
           productType: AccountProductType.Loan,
           customerId: String(customer.id),
           accountName,
-          officeId: Number(customer.officeId),
+          officeId: customer.officeId,
           userId: user.id,
           status: AccountStatus.Pending,
           openingBalanceMajor: '0',
@@ -545,9 +553,11 @@ export class AccountService {
     const limit = query.limit || 10;
     const offset = (page - 1) * limit;
     const tenantId = user.tenantId!;
+    const officeId = user.officeId;
 
     const conditions = [
       eq(Accounts.tenantId, tenantId),
+      ...(isDefined<number>(officeId) ? [eq(Accounts.officeId, officeId)] : []),
       isNull(Accounts.deletedAt),
     ];
 
@@ -673,6 +683,7 @@ export class AccountService {
           await this.gAccountService.resolveAccountDetailsWithConfig({
             accountId: acc.id,
             tenantId,
+            officeId,
             account: acc,
             product: prefetchedProduct,
             accountDetails: prefetchedDetails,
@@ -704,6 +715,8 @@ export class AccountService {
   }
 
   async getSingleAccount(accountId: string, user: CoreReqUser) {
+    const officeId = user.officeId;
+
     const account = await this.accountRepo.findOne({
       where: and(
         eq(Accounts.id, accountId),
@@ -721,6 +734,16 @@ export class AccountService {
       );
     }
 
+    if (isDefined<number>(officeId) && account.officeId !== officeId) {
+      throw new ApiException(
+        ApiErrorCode.AccessForbidden,
+        'account does not belong to the specified office',
+        {
+          error_code: 'OFFICE_ACCESS_DENIED',
+        },
+      );
+    }
+
     const {
       loanDetails: accLoanDetails,
       savingsDetails: accSavingsDetails,
@@ -729,6 +752,7 @@ export class AccountService {
       accountId,
       tenantId: user.tenantId!,
       account,
+      officeId,
       tx: this.db,
     });
 
@@ -760,14 +784,21 @@ export class AccountService {
     dto: PlaceAccountRestrictionDto;
     user: CoreReqUser;
   }) {
-    const { tenantId } = user;
+    const { tenantId, officeId } = user;
+
     const account = await this.accountRepo.findOne({
       selectFn: (table) => ({
         id: table.id,
         status: table.status,
         pnd: table.postNoDebit,
       }),
-      where: and(eq(Accounts.id, accountId), eq(Accounts.tenantId, tenantId!)),
+      where: and(
+        eq(Accounts.id, accountId),
+        eq(Accounts.tenantId, tenantId!),
+        ...(isDefined<number>(officeId)
+          ? [eq(Accounts.officeId, officeId)]
+          : []),
+      ),
     });
     if (!account)
       throw new ApiException(ApiErrorCode.InvalidAccount, 'invalid account', {
@@ -795,7 +826,8 @@ export class AccountService {
   }
 
   async unblockDebitPosting(accountId: string, user: CoreReqUser) {
-    const { tenantId } = user;
+    const { tenantId, officeId } = user;
+
     const account = await this.accountRepo.findOne({
       selectFn: (table) => ({
         id: table.id,
@@ -803,8 +835,15 @@ export class AccountService {
         pnd: table.postNoDebit,
         pnc: table.postNoCredit,
       }),
-      where: and(eq(Accounts.id, accountId), eq(Accounts.tenantId, tenantId!)),
+      where: and(
+        eq(Accounts.id, accountId),
+        eq(Accounts.tenantId, tenantId!),
+        ...(isDefined<number>(officeId)
+          ? [eq(Accounts.officeId, officeId)]
+          : []),
+      ),
     });
+
     if (!account)
       throw new ApiException(ApiErrorCode.InvalidAccount, 'invalid account', {
         error_code: 'UDP001',
@@ -839,7 +878,7 @@ export class AccountService {
     dto: PlaceAccountRestrictionDto;
     user: CoreReqUser;
   }) {
-    const { tenantId } = user;
+    const { tenantId, officeId } = user;
 
     const account = await this.accountRepo.findOne({
       selectFn: (table) => ({
@@ -847,7 +886,13 @@ export class AccountService {
         status: table.status,
         pnc: table.postNoCredit,
       }),
-      where: and(eq(Accounts.id, accountId), eq(Accounts.tenantId, tenantId!)),
+      where: and(
+        eq(Accounts.id, accountId),
+        eq(Accounts.tenantId, tenantId!),
+        ...(isDefined<number>(officeId)
+          ? [eq(Accounts.officeId, officeId)]
+          : []),
+      ),
     });
 
     if (!account)
@@ -876,7 +921,7 @@ export class AccountService {
   }
 
   async unblockCreditPosting(accountId: string, user: CoreReqUser) {
-    const { tenantId } = user;
+    const { tenantId, officeId } = user;
 
     const account = await this.accountRepo.findOne({
       selectFn: (table) => ({
@@ -885,7 +930,13 @@ export class AccountService {
         pnd: table.postNoDebit,
         pnc: table.postNoCredit,
       }),
-      where: and(eq(Accounts.id, accountId), eq(Accounts.tenantId, tenantId!)),
+      where: and(
+        eq(Accounts.id, accountId),
+        eq(Accounts.tenantId, tenantId!),
+        ...(isDefined<number>(officeId)
+          ? [eq(Accounts.officeId, officeId)]
+          : []),
+      ),
     });
 
     if (!account)

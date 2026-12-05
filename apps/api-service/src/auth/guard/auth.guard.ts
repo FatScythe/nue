@@ -9,14 +9,8 @@ import { Reflector } from '@nestjs/core';
 // ext-libs...
 import { and, eq, SQL } from 'drizzle-orm';
 
+import { UserRepository, Users, UserStatus, UserType } from '@libs/database';
 // libs...
-import {
-  ApiScope,
-  UserRepository,
-  Users,
-  UserStatus,
-  UserType,
-} from '@libs/database';
 import { CoreRequest } from '@libs/common';
 
 import { IS_NON_TOKEN, IS_PUBLIC_KEY } from '../../common/decorator';
@@ -177,6 +171,7 @@ export class AuthGuard implements CanActivate {
       type: user.type,
       scopes: user.scopes || [],
       tenantId: user.tenantId,
+      officeId: user.officeId,
     };
 
     request['user'] = reqUser;

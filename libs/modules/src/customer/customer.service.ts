@@ -12,10 +12,12 @@ import {
   DbClient,
   DBTransaction,
   extractPgError,
+  IDX_UNIQUE_CUSTOMERS_EMAIL_TENANT,
+  IDX_UNIQUE_CUSTOMERS_EXTERNALID_TENANT,
   PgErrorCode,
 } from '@libs/database';
 import * as schema from '@libs/database/drizzle/schemas';
-import { CoreException } from '@libs/common';
+import { CoreException, isDefined } from '@libs/common';
 
 import { TIER_RANK } from '../kyc/kyc.service';
 import { GMiscService } from '../misc/misc.service';
@@ -25,12 +27,13 @@ type CreateCustomerRecordInput = Omit<
   'id' | 'createdBy' | 'officeId'
 > & {
   userId: typeof Customers.$inferSelect.createdBy;
-  officeId?: typeof Customers.$inferSelect.officeId;
+  officeId: typeof Customers.$inferSelect.officeId | null;
 };
 
 type UpdateCustomerRecordInput = {
   customerId: typeof Customers.$inferSelect.id;
   tenantId: typeof Customers.$inferSelect.tenantId;
+  officeId: typeof Customers.$inferSelect.officeId | null;
 } & Partial<
   Pick<
     typeof Customers.$inferSelect,
@@ -62,6 +65,7 @@ export interface UpsertCustomerLoopEntryInput {
 export interface ActivateCustomerRecordInput {
   customerId: string;
   tenantId: number;
+  officeId: number | null;
   approvedBy: string;
   activationDate?: Date;
 }
@@ -179,7 +183,7 @@ export class GCustomerService {
       const { code, constraint } = extractPgError(error);
 
       if (code === PgErrorCode.UniqueViolation) {
-        if (constraint === 'idx_customers_tenant_email_unique') {
+        if (constraint === IDX_UNIQUE_CUSTOMERS_EMAIL_TENANT) {
           this.throwError({
             message: 'customer with email already exist',
             code: 'DUPLICATE_CUSTOMER_EMAIL',
@@ -188,7 +192,7 @@ export class GCustomerService {
           });
         }
 
-        if (constraint === 'idx_customers_tenant_external_id_unique') {
+        if (constraint === IDX_UNIQUE_CUSTOMERS_EXTERNALID_TENANT) {
           this.throwError({
             message: 'customer with externalId already exist',
             code: 'DUPLICATE_CUSTOMER_EXTERNAL_ID',
@@ -233,6 +237,9 @@ export class GCustomerService {
         and(
           eq(Customers.id, data.customerId),
           eq(Customers.tenantId, data.tenantId),
+          ...(isDefined<number>(data.officeId)
+            ? [eq(Customers.officeId, data.officeId)]
+            : []),
           isNull(Customers.deletedAt),
         ),
       )
@@ -315,7 +322,7 @@ export class GCustomerService {
       const { code, constraint } = extractPgError(error);
 
       if (code === PgErrorCode.UniqueViolation) {
-        if (constraint === 'idx_customers_tenant_external_id_unique') {
+        if (constraint === IDX_UNIQUE_CUSTOMERS_EXTERNALID_TENANT) {
           this.throwError({
             message: 'customer with externalId already exist',
             code: 'DUPLICATE_CUSTOMER_EXTERNAL_ID',
@@ -365,6 +372,10 @@ export class GCustomerService {
         and(
           eq(Customers.id, data.customerId),
           eq(Customers.tenantId, data.tenantId),
+          ...(isDefined<number>(data.officeId)
+            ? [eq(Customers.officeId, data.officeId)]
+            : []),
+          isNull(Customers.deletedAt),
           isNull(Customers.deletedAt),
         ),
       )
@@ -487,7 +498,10 @@ export class GCustomerService {
       });
     }
 
-    if (data.officeId != null && customer.officeId !== data.officeId) {
+    if (
+      isDefined<number>(data.officeId) &&
+      customer.officeId !== data.officeId
+    ) {
       this.throwError({
         message: 'Customer does not belong to the specified office',
         code: 'OFFICE_ACCESS_DENIED',

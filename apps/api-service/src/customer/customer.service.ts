@@ -27,6 +27,7 @@ import {
   Calculator,
   CoreReqUser,
   DATE_FORMAT,
+  isDefined,
 } from '@libs/common';
 import {
   ChangeCustomerTierDto,
@@ -74,6 +75,7 @@ export class CustomerService {
     const dbClient = this.db;
     const tenantId = user.tenantId!;
     const userId = user.id;
+    const officeId = dto.officeId ?? user.officeId;
 
     let customerId: string | null = null;
     let savingsId: string | null = null;
@@ -87,7 +89,7 @@ export class CustomerService {
       const createdCustomer = await this.gCustomerService.createCustomerRecord(
         {
           tenantId,
-          officeId: dto.officeId,
+          officeId,
           userId,
           emailAddress: dto.emailAddress,
           phoneNumber: dto.phoneNumber,
@@ -235,7 +237,7 @@ export class CustomerService {
             accountName: effectiveAccountName,
             openingBalanceMajor: dto.openingBalance || '0',
             openingCashGlId: cashGlId,
-            officeId: dto.officeId,
+            officeId,
             userId,
             tenantId,
             isProductChecked: true,
@@ -275,7 +277,7 @@ export class CustomerService {
               transactionDate: moment(transactionDate).format(DATE_FORMAT),
             },
             {
-              officeId: Number(account.officeId),
+              officeId: Number(officeId ?? account.officeId),
               tenantId: tenantId,
               userId,
               ...(accountProduct ? { accountProducts: [accountProduct] } : {}),
@@ -310,9 +312,14 @@ export class CustomerService {
     const page = dto.page ?? 1;
     const limit = dto.limit ?? 10;
     const offset = (page - 1) * limit;
+    const officeId = user.officeId;
 
     const conditions: (SQL | undefined)[] = [
       eq(Customers.tenantId, user.tenantId!),
+      ...(isDefined<number>(officeId)
+        ? [eq(Customers.officeId, officeId)]
+        : []),
+      isNull(Customers.deletedAt),
       isNull(Customers.deletedAt),
     ];
 
@@ -369,10 +376,13 @@ export class CustomerService {
   }
 
   async getCustomerWithAccounts(customerId: string, user: CoreReqUser) {
+    const officeId = user.officeId;
+
     const rows = await this.customerRepo.findAll({
       where: and(
         eq(Customers.id, customerId),
         eq(Customers.tenantId, user.tenantId!),
+        isNull(Customers.deletedAt),
         isNull(Customers.deletedAt),
       ),
       selectFn: (table) => ({
@@ -392,6 +402,7 @@ export class CustomerService {
           state: table.state,
           city: table.city,
           country: table.country,
+          officeId: table.officeId,
         },
         account: {
           id: Accounts.id,
@@ -424,6 +435,18 @@ export class CustomerService {
       );
     }
 
+    const firstCustomer = rows[0]?.customer;
+
+    if (isDefined<number>(officeId) && firstCustomer.officeId !== officeId) {
+      throw new ApiException(
+        ApiErrorCode.AccessForbidden,
+        'customer does not belong to the specified office',
+        {
+          error_code: 'OFFICE_ACCESS_DENIED',
+        },
+      );
+    }
+
     const tenantId = user.tenantId!;
 
     // resolve account details, product config, and available balance for each linked account...
@@ -440,6 +463,7 @@ export class CustomerService {
           await this.gAccountService.resolveAccountDetailsWithConfig({
             accountId: row.account.id,
             tenantId,
+            officeId,
             account: {
               id: row.account.id,
               type: row.account.type,
@@ -448,6 +472,7 @@ export class CustomerService {
               productId: row.account.productId,
               bookBalance: row.account.bookBalance,
               lienAmount: row.account.lienAmount,
+              officeId: firstCustomer.officeId,
             },
             tx: this.db,
           });
@@ -518,10 +543,13 @@ export class CustomerService {
   }
 
   async getSingleCustomer(customerId: string, user: CoreReqUser) {
+    const officeId = user.officeId;
+
     const customer = await this.customerRepo.findOne({
       where: and(
         eq(Customers.id, customerId),
         eq(Customers.tenantId, user.tenantId!),
+        isNull(Customers.deletedAt),
         isNull(Customers.deletedAt),
       ),
       selectFn: (table) => ({
@@ -539,6 +567,7 @@ export class CustomerService {
         state: table.state,
         city: table.city,
         country: table.country,
+        officeId: table.officeId,
         createdBy: {
           id: Users.id,
           firstName: Users.firstName,
@@ -557,6 +586,16 @@ export class CustomerService {
         { error_code: 'GSC001' },
         HttpStatus.BAD_REQUEST,
       );
+
+    if (isDefined<number>(officeId) && customer.officeId !== officeId) {
+      throw new ApiException(
+        ApiErrorCode.AccessForbidden,
+        'customer does not belong to the specified office',
+        {
+          error_code: 'OFFICE_ACCESS_DENIED',
+        },
+      );
+    }
 
     const customerResp = {
       id: customer.id,
@@ -602,6 +641,7 @@ export class CustomerService {
       {
         customerId,
         tenantId,
+        officeId: user.officeId,
         firstName: dto.firstName,
         lastName: dto.lastName,
         middleName: dto.middleName,
@@ -634,6 +674,7 @@ export class CustomerService {
       {
         customerId,
         tenantId,
+        officeId: user.officeId,
         approvedBy: user.id,
       },
       this.db,
@@ -690,7 +731,7 @@ export class CustomerService {
         customer,
         tenantId,
         targetTier: dto.targetTier,
-        officeId: null, // TODO: user.officeId,
+        officeId: user.officeId,
       },
       this.db,
     );
@@ -714,7 +755,7 @@ export class CustomerService {
         customerId,
         tenantId: user.tenantId!,
         targetTier: dto.targetTier,
-        officeId: null, // TODO: user.officeId,
+        officeId: user.officeId,
       },
       this.db,
     );

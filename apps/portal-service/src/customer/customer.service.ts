@@ -77,7 +77,7 @@ export class CustomerService {
       const createdCustomer = await this.gCustomerService.createCustomerRecord(
         {
           tenantId,
-          officeId: dto.officeId,
+          officeId: user.officeId,
           userId,
           emailAddress: dto.emailAddress,
           phoneNumber: dto.phoneNumber,
@@ -223,7 +223,7 @@ export class CustomerService {
             accountName: effectiveAccountName,
             openingBalanceMajor: dto.openingBalance || '0',
             openingCashGlId: cashGlId,
-            officeId: dto.officeId,
+            officeId: dto.officeId || user.officeId || createdCustomer.officeId,
             userId,
             tenantId,
             isProductChecked: true,
@@ -443,6 +443,7 @@ export class CustomerService {
         customerId,
         tenantId,
         approvedBy: user.sub,
+        officeId: user.officeId,
       },
       this.db,
     );
@@ -467,6 +468,7 @@ export class CustomerService {
       {
         customerId,
         tenantId,
+        officeId: user.officeId,
         ...dto,
       },
       this.db,
@@ -495,7 +497,7 @@ export class CustomerService {
         name: dto.name,
         value: dto.value,
         isKyc: dto.isKyc,
-        officeId: null, // TODO: user.officeId
+        officeId: user.officeId,
       },
       this.db,
     );

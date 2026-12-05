@@ -75,10 +75,14 @@ export class JournalEntryRepository extends BaseRepository<
       throw this.buildError({ message: 'Creator User ID is required' });
     }
 
+    const now = new Date();
+
     return {
       ...data,
       id: data.id || uuidv7(),
       description: description.trim(),
+      createdAt: now,
+      updatedAt: now,
     };
   }
 

@@ -100,6 +100,7 @@ export class CustomerRepository extends BaseRepository<typeof Customers> {
       }
     }
 
+    const now = new Date();
     return {
       ...data,
       id: uuidv7(),
@@ -113,6 +114,8 @@ export class CustomerRepository extends BaseRepository<typeof Customers> {
 
       status: data.status || CustomerStatus.PendingVerification,
       emailAddress: emailAddress.toLowerCase().trim(),
+      createdAt: now,
+      updatedAt: now,
     };
   }
 }

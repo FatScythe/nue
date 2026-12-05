@@ -288,11 +288,12 @@ CREATE TABLE "offices" (
 	"name" text NOT NULL,
 	"code" text NOT NULL,
 	"is_head_office" boolean DEFAULT false,
-	"parent_id" varchar(36),
+	"parent_id" integer,
 	"date_of_incorporation" date,
 	"phone_number" text NOT NULL,
 	"address_line1" text NOT NULL,
 	"address_line2" text,
+	"created_by" varchar(36) NOT NULL,
 	"deleted_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
@@ -302,7 +303,7 @@ CREATE TABLE "roles" (
 	"id" varchar(36) PRIMARY KEY NOT NULL,
 	"tenant_id" integer,
 	"name" text NOT NULL,
-	"permissions" jsonb DEFAULT '{"customer":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"kyc":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"product":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"account":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"transaction":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"lien":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"loan":{"view":false,"create":false,"edit":false,"deactivate":false,"disburse":false,"repay":false,"approve":false},"ledger":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"office":{"view":false,"create":false,"edit":false},"team":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"role":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"api":{"view":false,"create":false,"deactivate":false,"edit":false,"approve":false},"configuration":{"view":false,"create":false,"deactivate":false,"edit":false,"approve":false}}'::jsonb NOT NULL,
+	"permissions" jsonb DEFAULT '{"customer":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"kyc":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"product":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"account":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"transaction":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"lien":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"loan":{"view":false,"create":false,"edit":false,"deactivate":false,"disburse":false,"repay":false,"approve":false},"ledger":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"office":{"view":false,"create":false,"edit":false,"deactivate":false},"team":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"role":{"view":false,"create":false,"edit":false,"deactivate":false,"approve":false},"api":{"view":false,"create":false,"deactivate":false,"edit":false,"approve":false},"configuration":{"view":false,"create":false,"deactivate":false,"edit":false,"approve":false}}'::jsonb NOT NULL,
 	"status" "role_status" NOT NULL,
 	"created_by" varchar(36) NOT NULL,
 	"approved_by" varchar(36),
@@ -368,6 +369,17 @@ CREATE TABLE "users" (
 	CONSTRAINT "users_secret_key_unique" UNIQUE("secret_key")
 );
 --> statement-breakpoint
+CREATE TABLE "user_offices" (
+	"tenant_id" integer NOT NULL,
+	"user_id" varchar(36) NOT NULL,
+	"office_id" integer NOT NULL,
+	"created_by" varchar(36) NOT NULL,
+	"deleted_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "user_offices_tenant_id_user_id_office_id_pk" PRIMARY KEY("tenant_id","user_id","office_id")
+);
+--> statement-breakpoint
 ALTER TABLE "account_products" ADD CONSTRAINT "account_products_tenant_id_businesses_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."businesses"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "account_products" ADD CONSTRAINT "account_products_control_gl_account_id_general_ledgers_id_fk" FOREIGN KEY ("control_gl_account_id") REFERENCES "public"."general_ledgers"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "account_products" ADD CONSTRAINT "account_products_income_gl_account_id_general_ledgers_id_fk" FOREIGN KEY ("income_gl_account_id") REFERENCES "public"."general_ledgers"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
@@ -417,6 +429,7 @@ ALTER TABLE "loan_schedules" ADD CONSTRAINT "loan_schedules_account_id_accounts_
 ALTER TABLE "loan_schedules" ADD CONSTRAINT "loan_schedules_tenant_id_businesses_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."businesses"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "loan_schedules" ADD CONSTRAINT "loan_schedules_created_by_users_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."users"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "offices" ADD CONSTRAINT "offices_tenant_id_businesses_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."businesses"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "offices" ADD CONSTRAINT "offices_created_by_users_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."users"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "roles" ADD CONSTRAINT "roles_tenant_id_businesses_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."businesses"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "roles" ADD CONSTRAINT "roles_created_by_users_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."users"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "roles" ADD CONSTRAINT "roles_approved_by_users_id_fk" FOREIGN KEY ("approved_by") REFERENCES "public"."users"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
@@ -434,6 +447,10 @@ ALTER TABLE "users" ADD CONSTRAINT "users_role_id_roles_id_fk" FOREIGN KEY ("rol
 ALTER TABLE "users" ADD CONSTRAINT "users_office_id_offices_id_fk" FOREIGN KEY ("office_id") REFERENCES "public"."offices"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "users" ADD CONSTRAINT "users_created_by_users_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."users"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "users" ADD CONSTRAINT "users_approved_by_users_id_fk" FOREIGN KEY ("approved_by") REFERENCES "public"."users"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "user_offices" ADD CONSTRAINT "user_offices_tenant_id_businesses_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."businesses"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "user_offices" ADD CONSTRAINT "user_offices_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "user_offices" ADD CONSTRAINT "user_offices_office_id_offices_id_fk" FOREIGN KEY ("office_id") REFERENCES "public"."offices"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "user_offices" ADD CONSTRAINT "user_offices_created_by_users_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."users"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "idx_account_products_tenant" ON "account_products" USING btree ("tenant_id");--> statement-breakpoint
 CREATE INDEX "idx_accounts_tenant_nuban" ON "accounts" USING btree ("tenant_id",("metadata"->>'nuban'));--> statement-breakpoint
 CREATE INDEX "idx_accounts_tenant_customer" ON "accounts" USING btree ("tenant_id","customer_id");--> statement-breakpoint
@@ -455,6 +472,7 @@ CREATE INDEX "idx_liens_tenant_account" ON "liens" USING btree ("tenant_id","acc
 CREATE INDEX "idx_liens_tenant_status" ON "liens" USING btree ("tenant_id","status");--> statement-breakpoint
 CREATE INDEX "idx_loan_details_tenant" ON "loan_details" USING btree ("tenant_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "idx_offices_tenant_code_unique" ON "offices" USING btree ("tenant_id","code");--> statement-breakpoint
+CREATE UNIQUE INDEX "idx_offices_tenant_single_hq" ON "offices" USING btree ("tenant_id") WHERE "offices"."is_head_office" = true AND "offices"."parent_id" IS NULL AND "offices"."deleted_at" IS NULL;--> statement-breakpoint
 CREATE INDEX "idx_offices_tenant" ON "offices" USING btree ("tenant_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "idx_roles_tenant_name_unique" ON "roles" USING btree ("tenant_id","name");--> statement-breakpoint
 CREATE INDEX "idx_roles_tenant" ON "roles" USING btree ("tenant_id");--> statement-breakpoint
@@ -464,4 +482,7 @@ CREATE INDEX "idx_transactions_sender" ON "transactions" USING btree ("sender_ac
 CREATE INDEX "idx_transactions_receiver" ON "transactions" USING btree ("receiver_account_id");--> statement-breakpoint
 CREATE INDEX "idx_transactions_tenant_status" ON "transactions" USING btree ("tenant_id","status");--> statement-breakpoint
 CREATE UNIQUE INDEX "idx_users_tenant_email_unique" ON "users" USING btree ("tenant_id","email_address");--> statement-breakpoint
-CREATE INDEX "idx_users_tenant_type" ON "users" USING btree ("tenant_id","type");
+CREATE INDEX "idx_users_tenant_type" ON "users" USING btree ("tenant_id","type");--> statement-breakpoint
+CREATE UNIQUE INDEX "idx_user_offices_tenant_user_office_active" ON "user_offices" USING btree ("tenant_id","user_id","office_id") WHERE "user_offices"."deleted_at" IS NULL;--> statement-breakpoint
+CREATE INDEX "idx_user_offices_tenant_user" ON "user_offices" USING btree ("tenant_id","user_id");--> statement-breakpoint
+CREATE INDEX "idx_user_offices_tenant_office" ON "user_offices" USING btree ("tenant_id","office_id");

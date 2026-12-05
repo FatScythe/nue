@@ -58,9 +58,13 @@ export class RoleRepository extends BaseRepository<typeof Roles> {
         httpStatus: HttpStatus.BAD_REQUEST,
       });
 
+    const now = new Date();
+
     return {
       ...data,
       id: id || uuidv7(),
+      createdAt: now,
+      updatedAt: now,
     };
   }
 
