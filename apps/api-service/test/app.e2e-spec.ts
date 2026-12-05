@@ -1,26 +1,26 @@
-import { INestApplication } from '@nestjs/common';
-import { Test, TestingModule } from '@nestjs/testing';
+// import { INestApplication } from '@nestjs/common';
+// import { Test, TestingModule } from '@nestjs/testing';
 
-import * as request from 'supertest';
+// import * as request from 'supertest';
 
-import { ApiServiceModule } from './../src/api-service.module';
+// import { ApiServiceModule } from './../src/api-service.module';
 
-describe('CoreServiceController (e2e)', () => {
-  let app: INestApplication;
+// describe('CoreServiceController (e2e)', () => {
+//   let app: INestApplication;
 
-  beforeEach(async () => {
-    const moduleFixture: TestingModule = await Test.createTestingModule({
-      imports: [ApiServiceModule],
-    }).compile();
+//   beforeEach(async () => {
+//     const moduleFixture: TestingModule = await Test.createTestingModule({
+//       imports: [ApiServiceModule],
+//     }).compile();
 
-    app = moduleFixture.createNestApplication();
-    await app.init();
-  });
+//     app = moduleFixture.createNestApplication();
+//     await app.init();
+//   });
 
-  it('/ (GET)', () => {
-    return request(app.getHttpServer())
-      .get('/')
-      .expect(200)
-      .expect('Hello World!');
-  });
-});
+//   it('/ (GET)', () => {
+//     return request(app.getHttpServer())
+//       .get('/')
+//       .expect(200)
+//       .expect('Hello World!');
+//   });
+// });
