@@ -17,10 +17,12 @@ import {
   ChargeTime,
   DbClient,
   DBTransaction,
+  extractPgError,
   LoanDetails,
   LoanRepaymentFrequency,
   LoanStatus,
   MoratoriumType,
+  PgErrorCode,
   RepaymentProcessingStrategy,
   SavingsDetails,
 } from '@libs/database';
@@ -965,30 +967,111 @@ export class GAccountService {
 
     const createdAt = data.createdAt || new Date();
 
-    // insert into db via repository layer...
-    const [account] = await dbClient
-      .insert(Accounts)
-      .values({
-        id: uuidv7(),
-        tenantId: data.tenantId,
-        productId: data.productId,
-        type: data.productType,
-        customerId: data.customerId,
-        accountName: data.accountName,
-        accountNumber,
-        officeId: resolvedOfficeId,
-        lienAmount: BigInt('0'),
-        postNoCredit: data.pnc || false,
-        postNoDebit: data.pnd || false,
-        bookBalance: 0n,
-        status: data.status || AccountStatus.Pending,
-        approvedBy: data.userId,
-        createdBy: data.userId,
-        activationDate: data.status === AccountStatus.Active ? createdAt : null,
-        createdAt,
-        reference: data.externalId || null,
-      })
-      .returning();
+    let account: typeof Accounts.$inferInsert | undefined;
+
+    try {
+      // insert into db via repository layer...
+      [account] = await dbClient
+        .insert(Accounts)
+        .values({
+          id: uuidv7(),
+          tenantId: data.tenantId,
+          productId: data.productId,
+          type: data.productType,
+          customerId: data.customerId,
+          accountName: data.accountName,
+          accountNumber,
+          officeId: resolvedOfficeId,
+          lienAmount: BigInt('0'),
+          postNoCredit: data.pnc || false,
+          postNoDebit: data.pnd || false,
+          bookBalance: 0n,
+          status: data.status || AccountStatus.Pending,
+          approvedBy: data.userId,
+          createdBy: data.userId,
+          activationDate:
+            data.status === AccountStatus.Active ? createdAt : null,
+          createdAt,
+          reference: data.externalId || null,
+        })
+        .returning();
+    } catch (error) {
+      if (error instanceof CoreException) {
+        throw error;
+      }
+
+      const { pgCode, pgConstraint, pgDetail, pgColumn } =
+        extractPgError(error);
+
+      if (pgCode === PgErrorCode.UniqueViolation) {
+        if (
+          pgConstraint?.includes('account_number') ||
+          pgDetail?.includes('account_number')
+        ) {
+          this.throwError({
+            code: 'ACC_DUPLICATE_NUMBER',
+            message: 'an account with this account number already exists',
+            httpStatus: HttpStatus.CONFLICT,
+            details: {
+              pgConstraint,
+              pgDetail,
+              accountNumber,
+            },
+          });
+        }
+
+        if (
+          pgConstraint?.includes('reference') ||
+          pgDetail?.includes('reference')
+        ) {
+          this.throwError({
+            code: 'ACC_DUPLICATE_EXTERNALID',
+            message: 'an account with this external ID already exists',
+            httpStatus: HttpStatus.CONFLICT,
+            details: {
+              pgConstraint,
+              pgDetail,
+              ...(data?.externalId !== undefined && {
+                externalId: data?.externalId,
+              }),
+            },
+          });
+        }
+
+        this.throwError({
+          code: 'ACC_DUPLICATE_RECORD',
+          message: 'duplicate account record violates unique constraint',
+          httpStatus: HttpStatus.CONFLICT,
+          details: { pgCode, pgConstraint, pgDetail },
+        });
+      }
+
+      if (pgCode === PgErrorCode.ForeignKeyViolation) {
+        this.throwError({
+          code: 'ACC_INVALID_REFERENCE',
+          message:
+            'referenced customer, product, office, or user does not exist',
+          httpStatus: HttpStatus.BAD_REQUEST,
+          details: { pgCode, pgConstraint, pgDetail },
+        });
+      }
+
+      if (pgCode === PgErrorCode.NotNullViolation) {
+        this.throwError({
+          code: 'ACC_MISSING_REQUIRED_FIELD',
+          message: 'missing required account field',
+          httpStatus: HttpStatus.BAD_REQUEST,
+          details: { pgCode, pgConstraint, pgDetail },
+        });
+      }
+
+      this.throwError({
+        code: 'ACC_PERSISTENCE_ERROR',
+        message: 'failed to persist account changes',
+        httpStatus: HttpStatus.INTERNAL_SERVER_ERROR,
+        details: { pgCode, pgConstraint, pgDetail },
+      });
+    }
 
     if (!account) {
       this.throwError({
@@ -1046,5 +1129,234 @@ export class GAccountService {
       openingBalanceReference: `OPEN_BAL_${data?.externalId || account.accountNumber}`,
       transactionDate: createdAt,
     };
+  }
+
+  /**
+   * Validates account update fields and applies updates inside a transaction or DB client.
+   */
+  async applyAccountUpdate(
+    params: {
+      account: typeof Accounts.$inferSelect;
+      patch:
+        | {
+            accountName?: string;
+            postNoDebit?: boolean;
+            postNoCredit?: boolean;
+            restrictionReason?: string | null;
+            reference?: string | null;
+            status?: never;
+            activationDate?: never;
+            approvedBy?: never;
+          }
+        | {
+            accountName?: never;
+            postNoDebit?: never;
+            postNoCredit?: never;
+            restrictionReason?: never;
+            reference?: never;
+            status?: AccountStatus;
+            activationDate?: Date;
+            approvedBy: string;
+          };
+    },
+    db: DbClient,
+  ) {
+    const { account, patch } = params;
+    const now = new Date();
+
+    const nextPostNoDebit = patch?.postNoDebit ?? account.postNoDebit;
+    const nextPostNoCredit = patch?.postNoCredit ?? account.postNoCredit;
+
+    let nextRestrictionReason =
+      patch.restrictionReason !== undefined
+        ? patch.restrictionReason
+        : account.restrictionReason;
+
+    if (
+      !nextPostNoDebit &&
+      !nextPostNoCredit &&
+      patch.restrictionReason === undefined
+    ) {
+      nextRestrictionReason = null;
+    }
+
+    const nextStatus = patch.status ?? account.status;
+    const activationDate =
+      nextStatus === AccountStatus.Active
+        ? (patch?.activationDate ?? now)
+        : account.activationDate;
+
+    let updatedAccount: typeof Accounts.$inferSelect | undefined;
+
+    try {
+      [updatedAccount] = await db
+        .update(Accounts)
+        .set({
+          ...(patch.accountName !== undefined && {
+            accountName: patch.accountName,
+          }),
+          ...(patch.status !== undefined && { status: patch.status }),
+          ...(patch.postNoDebit !== undefined && {
+            postNoDebit: patch.postNoDebit,
+          }),
+          ...(patch.postNoCredit !== undefined && {
+            postNoCredit: patch.postNoCredit,
+          }),
+          ...(patch.reference !== undefined && { reference: patch.reference }),
+          restrictionReason: nextRestrictionReason,
+          activationDate,
+          ...(nextStatus === AccountStatus.Active &&
+            patch.approvedBy && { approvedBy: patch.approvedBy }),
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(Accounts.id, account.id),
+            eq(Accounts.tenantId, account.tenantId),
+            isNull(Accounts.deletedAt),
+          ),
+        )
+        .returning();
+    } catch (error) {
+      if (error instanceof CoreException) {
+        throw error;
+      }
+
+      const { pgCode, pgConstraint, pgDetail, pgColumn } =
+        extractPgError(error);
+
+      if (pgCode === PgErrorCode.UniqueViolation) {
+        if (
+          pgConstraint?.includes('reference') ||
+          pgDetail?.includes('reference')
+        ) {
+          this.throwError({
+            code: 'ACC_DUPLICATE_EXTERNALID',
+            message: 'an account with this external Id already exists',
+            httpStatus: HttpStatus.CONFLICT,
+            details: {
+              pgConstraint,
+              pgDetail,
+              ...(params?.patch?.reference !== undefined && {
+                externalId: params?.patch?.reference,
+              }),
+            },
+          });
+        }
+
+        this.throwError({
+          code: 'ACC_DUPLICATE_RECORD',
+          message: 'duplicate account record violates unique constraint',
+          httpStatus: HttpStatus.CONFLICT,
+          details: {
+            pgConstraint,
+            pgDetail,
+            dbPayload: { ...(params?.patch || {}) },
+          },
+        });
+      }
+
+      if (pgCode === PgErrorCode.ForeignKeyViolation) {
+        this.throwError({
+          code: 'ACC_INVALID_REFERENCE',
+          message:
+            'referenced customer, product, office, or user does not exist',
+          httpStatus: HttpStatus.BAD_REQUEST,
+          details: {
+            pgCode,
+            pgConstraint,
+            pgDetail,
+            dbPayload: { ...(params?.patch || {}) },
+          },
+        });
+      }
+
+      if (pgCode === PgErrorCode.NotNullViolation) {
+        this.throwError({
+          code: 'ACC_MISSING_REQUIRED_FIELD',
+          message: 'missing required account field',
+          httpStatus: HttpStatus.BAD_REQUEST,
+          details: {
+            pgCode,
+            pgConstraint,
+            pgDetail,
+            dbPayload: { ...(params?.patch || {}) },
+          },
+        });
+      }
+
+      this.throwError({
+        code: 'ACC_PERSISTENCE_ERROR',
+        message: 'failed to persist account changes',
+        httpStatus: HttpStatus.INTERNAL_SERVER_ERROR,
+        details: {
+          pgCode,
+          pgConstraint,
+          pgDetail,
+          dbPayload: { ...(params?.patch || {}) },
+        },
+      });
+    }
+
+    if (!updatedAccount) {
+      this.throwError({
+        code: 'AAU001',
+        message: 'failed to update account record',
+        httpStatus: HttpStatus.INTERNAL_SERVER_ERROR,
+      });
+    }
+
+    return updatedAccount;
+  }
+
+  /**
+   * Upserts metadata entries on an account by delegating to GMiscService.upsertLoopEntry.
+   */
+  async updateAccountMetadata(
+    params: {
+      accountId: string;
+      tenantId: number;
+      officeId: number | null;
+      name: string;
+      value: unknown;
+      extraPayload?: Record<string, unknown>;
+    },
+    tx: DbClient,
+  ) {
+    const updatedAccountMeta = await this.gMiscService.upsertLoopEntry(
+      {
+        name: params.name,
+        recordId: params.accountId,
+        target: 'customers',
+        isKyc: false,
+        tenantId: params.tenantId,
+        value: params.value,
+        officeId: params.officeId,
+      },
+      tx,
+    );
+
+    return updatedAccountMeta;
+  }
+
+  calculateRepaymentNextDate(
+    date: moment.Moment,
+    frequency: LoanRepaymentFrequency,
+  ): moment.Moment {
+    const nextDate = date.clone();
+    switch (frequency) {
+      case LoanRepaymentFrequency.Weekly:
+        return nextDate.add(1, 'week');
+      case LoanRepaymentFrequency.BiWeekly:
+        return nextDate.add(2, 'weeks');
+      case LoanRepaymentFrequency.Monthly:
+        return nextDate.add(1, 'month');
+      case LoanRepaymentFrequency.Quarterly:
+        return nextDate.add(3, 'months');
+      case LoanRepaymentFrequency.Yearly:
+        return nextDate.add(1, 'year');
+      default:
+        return nextDate.add(1, 'month');
+    }
   }
 }
