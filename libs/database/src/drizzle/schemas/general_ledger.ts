@@ -20,6 +20,8 @@ import {
 import { Businesses } from './business';
 import { Users } from './user';
 
+export const IDX_GL_UNIQUE_TENANT_CODE = 'idx_gl_tenant_code_unique';
+
 export const glCategoryEnum = pgEnum(
   'gl_category',
   Object.values(GlCategory) as [string, ...string[]],
@@ -75,7 +77,7 @@ export const GeneralLedgers = pgTable(
   },
   (table) => ({
     // enforces unique GL codes per tenant...
-    tenantCodeUniqueIdx: uniqueIndex('idx_gl_tenant_code_unique').on(
+    tenantCodeUniqueIdx: uniqueIndex(IDX_GL_UNIQUE_TENANT_CODE).on(
       table.tenantId,
       table.code,
     ),
