@@ -1,6 +1,16 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 
-import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import {
+  and,
+  desc,
+  eq,
+  ilike,
+  inArray,
+  isNull,
+  or,
+  sql,
+  SQL,
+} from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import moment from 'moment';
 import { uuidv7 } from 'uuidv7';
@@ -10,12 +20,17 @@ import {
   Accounts,
   DbClient,
   DBTransaction,
+  extractPgError,
   GeneralLedgers,
+  GlCategory,
+  GlNormalBalance,
   GlStatus,
+  IDX_GL_UNIQUE_TENANT_CODE,
   JournalEntries,
   JournalEntryLines,
   JournalEntryStatus,
   LoanDetails,
+  PgErrorCode,
   RedisService,
   SavingsDetails,
   TransactionCategory,
@@ -24,10 +39,13 @@ import {
 } from '@libs/database';
 import * as schema from '@libs/database/drizzle/schemas';
 import {
+  calculatePaginationMeta,
   Calculator,
   containsSpecialChars,
   CoreException,
   DATE_FORMAT,
+  getDefaultNormalBalance,
+  isDefined,
   isNumber,
   TransactionPayload,
   TransferPayload,
@@ -35,6 +53,50 @@ import {
 
 import { GAccountService } from '../account/account.service';
 import { GKycService } from '../kyc/kyc.service';
+
+export enum TransferDirection {
+  AccountToGl = 'account_to_gl',
+  GlToAccount = 'gl_to_account',
+}
+
+export interface GetGlsParams {
+  tenantId: number;
+  page?: number;
+  limit?: number;
+  category?: GlCategory;
+  status?: GlStatus;
+  parentId?: string | null;
+  allowDirectBooking?: boolean;
+  search?: string;
+}
+
+export interface UpdateGlParams {
+  glId: string;
+  tenantId: number;
+  updatedBy: string;
+  patch: {
+    name?: string;
+    code?: string;
+    category?: GlCategory;
+    status?: GlStatus;
+    parentId?: string | null;
+    allowDirectBooking?: boolean;
+  };
+}
+
+export interface CreateGlParams {
+  tenantId: number;
+  code: string;
+  name: string;
+  category: GlCategory;
+  normalBalance?: GlNormalBalance;
+  status?: GlStatus;
+  parentId?: string | null;
+  isParentValidated?: boolean;
+  allowDirectBooking?: boolean;
+  createdBy: string;
+  approvedBy?: string | null;
+}
 
 @Injectable()
 export class GLedgerService {
@@ -45,6 +107,344 @@ export class GLedgerService {
     private readonly gAccountService: GAccountService,
     private readonly gKycService: GKycService,
   ) {}
+
+  // centralize CoreException construction with fixed layer/module metadata...
+  private throwError(data: {
+    message: string;
+    code?: string;
+    httpStatus?: HttpStatus;
+    details?: Record<string, unknown>;
+  }): never {
+    const { message, code, httpStatus, details } = data;
+    throw new CoreException({
+      code: code ?? 'GCS',
+      message,
+      layer: 'LIB',
+      module: 'LEDGER',
+      httpStatus: httpStatus ?? HttpStatus.BAD_REQUEST,
+      details,
+    });
+  }
+
+  async createGl(params: CreateGlParams, dbClient: DbClient) {
+    const code = params.code.trim();
+    const name = params.name.trim();
+
+    if (!code || !name) {
+      this.throwError({
+        code: 'GL_INVALID_INPUT',
+        message: 'general ledger code and name are required',
+        details: { code, name },
+      });
+    }
+
+    let parentId: string | null = params.parentId ?? null;
+
+    if (parentId && !params.isParentValidated) {
+      const [parentGl] = await dbClient
+        .select({
+          id: GeneralLedgers.id,
+          parentId: GeneralLedgers.parentId,
+        })
+        .from(GeneralLedgers)
+        .where(
+          and(
+            eq(GeneralLedgers.id, parentId),
+            eq(GeneralLedgers.tenantId, params.tenantId),
+            isNull(GeneralLedgers.deletedAt),
+          ),
+        )
+        .limit(1);
+
+      if (!parentGl) {
+        this.throwError({
+          code: 'GL_PARENT_NOT_FOUND',
+          message: 'parent general ledger not found in tenant',
+          details: { parentId },
+        });
+      }
+
+      if (parentGl.parentId) {
+        this.throwError({
+          code: 'GL_PARENT_IS_SUBLEDGER',
+          message: 'parent GL account is a sub ledger',
+          details: { parentId },
+        });
+      }
+
+      parentId = parentGl.id;
+    }
+
+    const status = params.status ?? GlStatus.Active;
+    const normalBalance =
+      params.normalBalance ?? getDefaultNormalBalance(params.category);
+
+    try {
+      const [created] = await dbClient
+        .insert(GeneralLedgers)
+        .values({
+          id: uuidv7(),
+          tenantId: params.tenantId,
+          code,
+          name,
+          category: params.category,
+          normalBalance,
+          status,
+          parentId,
+          allowDirectBooking: params.allowDirectBooking ?? true,
+          createdBy: params.createdBy,
+          approvedBy:
+            params.approvedBy !== undefined
+              ? params.approvedBy
+              : status === GlStatus.Active
+                ? params.createdBy
+                : null,
+        })
+        .returning();
+
+      if (!created) {
+        this.throwError({
+          code: 'GL_CREATE_FAILED',
+          message: 'unable to create general ledger account',
+          httpStatus: HttpStatus.INTERNAL_SERVER_ERROR,
+          details: { code },
+        });
+      }
+
+      return created;
+    } catch (error) {
+      if (error instanceof CoreException) {
+        throw error;
+      }
+
+      const { pgCode, pgConstraint } = extractPgError(error);
+      if (
+        pgCode === PgErrorCode.UniqueViolation &&
+        pgConstraint === IDX_GL_UNIQUE_TENANT_CODE
+      ) {
+        this.throwError({
+          code: 'GL_DUPLICATE_CODE',
+          message: `GL code ${code} already exists`,
+          httpStatus: HttpStatus.CONFLICT,
+          details: { code, pgCode, pgConstraint },
+        });
+      }
+
+      throw error;
+    }
+  }
+
+  async getGls(params: GetGlsParams, dbClient: DbClient) {
+    const page = Math.max(1, Number(params.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(params.limit) || 10));
+    const offset = (page - 1) * limit;
+
+    const filters: (SQL | undefined)[] = [
+      eq(GeneralLedgers.tenantId, params.tenantId),
+      isNull(GeneralLedgers.deletedAt),
+    ];
+
+    if (params.category) {
+      filters.push(eq(GeneralLedgers.category, params.category));
+    }
+
+    if (params.status) {
+      filters.push(eq(GeneralLedgers.status, params.status));
+    }
+
+    if (!isDefined<string>(params.parentId)) {
+      filters.push(isNull(GeneralLedgers.parentId));
+    } else if (isDefined<string>(params.parentId)) {
+      filters.push(eq(GeneralLedgers.parentId, params.parentId));
+    }
+
+    if (isDefined<boolean>(params.allowDirectBooking)) {
+      filters.push(
+        eq(GeneralLedgers.allowDirectBooking, params.allowDirectBooking),
+      );
+    }
+
+    const search = params.search?.trim();
+    if (search) {
+      const pattern = `%${search}%`;
+      const searchCond = or(
+        ilike(GeneralLedgers.code, pattern),
+        ilike(GeneralLedgers.name, pattern),
+      );
+      if (searchCond) {
+        filters.push(searchCond);
+      }
+    }
+
+    const whereClause = and(...filters);
+
+    const [countTotal] = await dbClient
+      .select({ count: sql`count(*)` })
+      .from(GeneralLedgers)
+      .where(whereClause);
+
+    const rows = await dbClient
+      .select()
+      .from(GeneralLedgers)
+      .where(whereClause)
+      .limit(limit)
+      .offset(offset)
+      .orderBy(desc(GeneralLedgers.createdAt));
+
+    return {
+      data: rows,
+      meta: calculatePaginationMeta(
+        Number(countTotal[0]?.count ?? 0),
+        page,
+        limit,
+      ),
+    };
+  }
+
+  async getSingleGl({
+    glId,
+    tenantId,
+    dbClient,
+  }: {
+    glId: string;
+    tenantId: number;
+    dbClient: DbClient;
+  }) {
+    const [gl] = await dbClient
+      .select()
+      .from(GeneralLedgers)
+      .where(
+        and(
+          eq(GeneralLedgers.id, glId),
+          eq(GeneralLedgers.tenantId, tenantId),
+          isNull(GeneralLedgers.deletedAt),
+        ),
+      )
+      .limit(1);
+
+    if (!gl) {
+      this.throwError({
+        code: 'GL_NOT_FOUND',
+        message: 'general ledger account not found',
+        httpStatus: HttpStatus.NOT_FOUND,
+        details: { glId },
+      });
+    }
+
+    return gl;
+  }
+
+  async updateGl({
+    params,
+    glRecord,
+    dbClient,
+  }: {
+    params: UpdateGlParams;
+    glRecord?: typeof GeneralLedgers.$inferSelect;
+    dbClient: DbClient;
+  }) {
+    const { glId, tenantId, updatedBy, patch } = params;
+
+    const existing =
+      glRecord ?? (await this.getSingleGl({ glId, tenantId, dbClient }));
+
+    if (isDefined<string>(patch.parentId)) {
+      if (patch.parentId === glId) {
+        this.throwError({
+          code: 'GL_INVALID_PARENT',
+          message: 'a general ledger cannot be its own parent',
+          details: { glId, parentId: patch.parentId },
+        });
+      }
+
+      const [parentGl] = await dbClient
+        .select()
+        .from(GeneralLedgers)
+        .where(
+          and(
+            eq(GeneralLedgers.id, patch.parentId),
+            eq(GeneralLedgers.tenantId, tenantId),
+            isNull(GeneralLedgers.deletedAt),
+          ),
+        )
+        .limit(1);
+
+      if (!parentGl) {
+        this.throwError({
+          code: 'GL_PARENT_NOT_FOUND',
+          message: 'parent general ledger not found in tenant',
+          httpStatus: HttpStatus.BAD_REQUEST,
+          details: { glId, parentId: patch.parentId },
+        });
+      }
+    }
+
+    const nextCode = patch.code?.trim();
+    const nextName = patch.name?.trim();
+    const nextStatus = patch.status ?? existing.status;
+
+    return await dbClient.transaction(async (tx) => {
+      try {
+        const [updated] = await tx
+          .update(GeneralLedgers)
+          .set({
+            ...(isDefined<string>(nextCode) && { code: nextCode }),
+            ...(isDefined<string>(nextName) && { name: nextName }),
+            ...(isDefined<GlCategory>(patch.category) && {
+              category: patch.category,
+            }),
+            ...(isDefined<GlStatus>(patch.status) && { status: patch.status }),
+            ...(isDefined<string>(patch.parentId) && {
+              parentId: patch.parentId,
+            }),
+            ...(isDefined<boolean>(patch.allowDirectBooking) && {
+              allowDirectBooking: patch.allowDirectBooking,
+            }),
+            ...(nextStatus === GlStatus.Active &&
+              !existing.approvedBy && {
+                approvedBy: updatedBy,
+              }),
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(GeneralLedgers.id, glId),
+              eq(GeneralLedgers.tenantId, tenantId),
+              isNull(GeneralLedgers.deletedAt),
+            ),
+          )
+          .returning();
+
+        if (!updated) {
+          this.throwError({
+            code: 'GL_UPDATE_FAILED',
+            message: 'failed to update general ledger record',
+            httpStatus: HttpStatus.INTERNAL_SERVER_ERROR,
+            details: { glId, tenantId },
+          });
+        }
+
+        return updated;
+      } catch (error) {
+        if (error instanceof CoreException) {
+          const { pgCode, pgConstraint } = extractPgError(error);
+          if (
+            pgCode === PgErrorCode.UniqueViolation &&
+            pgConstraint === IDX_GL_UNIQUE_TENANT_CODE
+          ) {
+            this.throwError({
+              code: 'GL_DUPLICATE_CODE',
+              message: `GL code ${nextCode} already exists`,
+              httpStatus: HttpStatus.CONFLICT,
+              details: { glId, pgCode, pgConstraint },
+            });
+          }
+        }
+
+        throw error;
+      }
+    });
+  }
 
   /**
   - Executes a multi-leg double-entry general ledger and account transfer.
@@ -1134,12 +1534,10 @@ export class GLedgerService {
         };
       };
 
-      throw new CoreException({
+      this.throwError({
         code: err?.code || err?.cause?.code || 'TRANSFER_FAILED',
         message: err?.message || 'unable to complete operation',
-        layer: 'LIB',
         httpStatus: err?.httpStatus || HttpStatus.INTERNAL_SERVER_ERROR,
-        module: 'LEDGER',
         details: err?.details || err?.cause?.details || undefined,
       });
     }
