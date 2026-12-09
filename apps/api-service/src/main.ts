@@ -13,6 +13,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
 
 import { DEFAULT_API_KEY } from '@libs/database';
+import { Environment } from '@libs/common';
 
 import { ApiServiceModule } from './api-service.module';
 import { configuration } from './config';
@@ -20,8 +21,18 @@ import { AllExceptionsFilter } from './filters';
 import { TransformInterceptor } from './interceptors';
 
 async function bootstrap() {
-  const app =
-    await NestFactory.create<NestExpressApplication>(ApiServiceModule);
+  const envConfig = configuration();
+
+  const app = await NestFactory.create<NestExpressApplication>(
+    ApiServiceModule,
+    {
+      logger:
+        envConfig.nodeEnv === Environment.Development
+          ? ['debug']
+          : ['error', 'warn', 'log'],
+    },
+  );
+
   const httpAdapterHost = app.get(HttpAdapterHost);
   app.enableCors();
 
@@ -90,7 +101,7 @@ async function bootstrap() {
 
   app.useGlobalInterceptors(new TransformInterceptor());
 
-  const port = configuration().port;
+  const port = envConfig.port;
 
   await app.listen(port);
 
