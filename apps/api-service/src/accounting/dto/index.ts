@@ -3,3 +3,4 @@ export * from './request/create-glaccount.dto';
 
 // response dtos...
 export * from './response/create-glacct.res.dto';
+export * from './response/get-gl.res.dto';
