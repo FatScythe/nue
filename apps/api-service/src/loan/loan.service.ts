@@ -29,10 +29,10 @@ import {
 import * as schema from '@libs/database/drizzle/schemas';
 // libs...
 import { Calculator, CoreReqUser, DATE_FORMAT, isDefined } from '@libs/common';
+import { CreateLoanAccountDto } from '@libs/common/dto';
 import { GAccountService } from '@libs/modules';
 
 import { AccountService } from '../account/account.service';
-import { CreateLoanAccountDto } from '../account/dto';
 import { GenericRespDto } from '../common/dto';
 import { ApiErrorCode } from '../common/enums';
 import { ApiException } from '../common/exception';
@@ -559,7 +559,7 @@ export class LoanService {
         chargePaid: '0',
       });
 
-      currentDate = this.accountService.calculateRepaymentNextDate(
+      currentDate = this.gAccountService.calculateRepaymentNextDate(
         currentDate,
         repaymentFrequency,
       );

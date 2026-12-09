@@ -13,8 +13,9 @@ import { ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { Resources } from '@libs/database';
 // libs...
 import { ParseUUID, type CoreReqUser } from '@libs/common';
+import { CreateLoanAccountDto } from '@libs/common/dto';
 
-import { CreateLoanAccountDto, CreateLoanAcctRespDto } from '../account/dto';
+import { CreateLoanAcctRespDto } from '../account/dto';
 import {
   ApiSuccessResponseData,
   GetUser,
