@@ -17,7 +17,6 @@ import {
   CustomerStatus,
   GeneralLedgerRepository,
   GlStatus,
-  LoanRepaymentFrequency,
   LoanStatus,
   MoratoriumType,
   RepaymentProcessingStrategy,
@@ -39,7 +38,11 @@ import {
   isDefined,
   isNumber,
 } from '@libs/common';
-import { PlaceAccountRestrictionDto } from '@libs/common/dto';
+import {
+  CreateLoanAccountDto,
+  CreateSavingsAccountDto,
+  PlaceAccountRestrictionDto,
+} from '@libs/common/dto';
 import { GAccountService } from '@libs/modules';
 
 import { GenericRespDto } from '../common/dto';
@@ -50,12 +53,11 @@ import {
   AccountItemRespDto,
   ActivateAccountDto,
   ActivateAccountRespDto,
-  CreateLoanAccountDto,
   CreateLoanAcctRespDto,
-  CreateSavingsAccountDto,
   CreateSavingsAcctRespDto,
   GetAccountsQueryDto,
   PaginatedAccountsRespDto,
+  UpdateAccountDto,
 } from './dto';
 
 @Injectable()
@@ -78,6 +80,7 @@ export class AccountService {
   async createSavingsAccount(dto: CreateSavingsAccountDto, user: CoreReqUser) {
     const tenantId = user.tenantId!;
     const userId = user.id;
+    const officeId = user.officeId;
 
     const customer = await this.customerRepo.findOne({
       where: and(
@@ -99,6 +102,16 @@ export class AccountService {
       throw new ApiException(ApiErrorCode.BadRequest, 'customer not found', {
         error_code: 'CSA001',
       });
+    }
+
+    if (isDefined<number>(officeId) && customer.officeId !== officeId) {
+      throw new ApiException(
+        ApiErrorCode.AccessForbidden,
+        'customer does not belong to the specified office',
+        {
+          error_code: 'OFFICE_ACCESS_DENIED',
+        },
+      );
     }
 
     // fetch the account product...
@@ -318,15 +331,21 @@ export class AccountService {
       );
     }
 
-    const updated = await this.accountRepo.update(eq(Accounts.id, accountId), {
-      status: AccountStatus.Active,
-      approvedBy: user.id,
-      activationDate: dto.activationDate
-        ? moment(dto.activationDate, DATE_FORMAT).toDate()
-        : new Date(),
-    });
+    const updatedAccount = await this.gAccountService.applyAccountUpdate(
+      {
+        account,
+        patch: {
+          status: AccountStatus.Active,
+          activationDate: dto.activationDate
+            ? moment(dto.activationDate, DATE_FORMAT).toDate()
+            : new Date(),
+          approvedBy: user.id,
+        },
+      },
+      this.db,
+    );
 
-    if (!updated) {
+    if (!updatedAccount) {
       throw new ApiException(
         ApiErrorCode.InternalServerError,
         'failed to activate account',
@@ -339,8 +358,61 @@ export class AccountService {
     });
   }
 
+  async updateAccount({
+    accountId,
+    dto,
+    user,
+  }: {
+    accountId: string;
+    dto: UpdateAccountDto;
+    user: CoreReqUser;
+  }) {
+    const tenantId = user.tenantId!;
+    const officeId = user.officeId;
+
+    // fetch target account within tenant and enforce branch scoping when present...
+    const account = await this.accountRepo.findOne({
+      where: and(
+        eq(Accounts.id, accountId),
+        eq(Accounts.tenantId, tenantId),
+        isNull(Accounts.deletedAt),
+      ),
+    });
+
+    if (!account) {
+      throw new ApiException(
+        ApiErrorCode.BadRequest,
+        'account not found',
+        { error_code: 'UAC001' },
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    if (isDefined<number>(officeId) && account.officeId !== officeId) {
+      throw new ApiException(
+        ApiErrorCode.AccessForbidden,
+        'account does not belong to the specified office',
+        { error_code: 'OFFICE_ACCESS_DENIED' },
+      );
+    }
+
+    // apply account update...
+    await this.gAccountService.applyAccountUpdate(
+      {
+        account,
+        patch: dto,
+      },
+      this.db,
+    );
+
+    return plainToInstance(GenericRespDto, {
+      message: 'account updated sucessfully',
+    });
+  }
+
   async createLoanAccount(dto: CreateLoanAccountDto, user: CoreReqUser) {
     const tenantId = user.tenantId!;
+    const officeId = user.officeId;
 
     // fetch and validate the account product template to inherit GL mappings and limits...
     const accountProduct = await this.db.query.AccountProducts.findFirst({
@@ -429,6 +501,16 @@ export class AccountService {
       });
     }
 
+    if (isDefined<number>(officeId) && customer.officeId !== officeId) {
+      throw new ApiException(
+        ApiErrorCode.AccessForbidden,
+        'customer does not belong to the specified office',
+        {
+          error_code: 'OFFICE_ACCESS_DENIED',
+        },
+      );
+    }
+
     if (dto.repaymentAccountId || dto.disbursementAccountId) {
       const linkedAccountIds = Array.from(
         new Set(
@@ -487,10 +569,12 @@ export class AccountService {
         ...(accountProduct.feeIncomeGlAccountId && {
           feeIncomeGlAccountId: accountProduct.feeIncomeGlAccountId,
         }),
-        repaymentStartDate: this.calculateRepaymentNextDate(
-          moment(dto.createdDate),
-          dto.repaymentFrequency,
-        ).toDate(),
+        repaymentStartDate: this.gAccountService
+          .calculateRepaymentNextDate(
+            moment(dto.createdDate),
+            dto.repaymentFrequency,
+          )
+          .toDate(),
       };
 
       const {
@@ -787,17 +871,13 @@ export class AccountService {
     const { tenantId, officeId } = user;
 
     const account = await this.accountRepo.findOne({
-      selectFn: (table) => ({
-        id: table.id,
-        status: table.status,
-        pnd: table.postNoDebit,
-      }),
       where: and(
         eq(Accounts.id, accountId),
         eq(Accounts.tenantId, tenantId!),
         ...(isDefined<number>(officeId)
           ? [eq(Accounts.officeId, officeId)]
           : []),
+        isNull(Accounts.deletedAt),
       ),
     });
     if (!account)
@@ -805,7 +885,7 @@ export class AccountService {
         error_code: 'BDP001',
       });
 
-    if (account.pnd) {
+    if (account.postNoDebit) {
       throw new ApiException(
         ApiErrorCode.BadRequest,
         'account already on post no debit',
@@ -815,10 +895,16 @@ export class AccountService {
       );
     }
 
-    await this.accountRepo.update(eq(Accounts.id, accountId), {
-      postNoDebit: true,
-      restrictionReason: dto.restrictionReason,
-    });
+    await this.gAccountService.applyAccountUpdate(
+      {
+        account,
+        patch: {
+          postNoDebit: true,
+          restrictionReason: dto.restrictionReason,
+        },
+      },
+      this.db,
+    );
 
     return plainToInstance(GenericRespDto, {
       message: 'account sucessfully placed on post no debit (PnD)',
@@ -829,12 +915,6 @@ export class AccountService {
     const { tenantId, officeId } = user;
 
     const account = await this.accountRepo.findOne({
-      selectFn: (table) => ({
-        id: table.id,
-        status: table.status,
-        pnd: table.postNoDebit,
-        pnc: table.postNoCredit,
-      }),
       where: and(
         eq(Accounts.id, accountId),
         eq(Accounts.tenantId, tenantId!),
@@ -849,7 +929,7 @@ export class AccountService {
         error_code: 'UDP001',
       });
 
-    if (!account.pnd) {
+    if (!account.postNoDebit) {
       throw new ApiException(
         ApiErrorCode.BadRequest,
         'account does not have post no debit restriction',
@@ -859,10 +939,16 @@ export class AccountService {
       );
     }
 
-    await this.accountRepo.update(eq(Accounts.id, accountId), {
-      postNoDebit: false,
-      ...(!account.pnc && { restrictionReason: null }),
-    });
+    await this.gAccountService.applyAccountUpdate(
+      {
+        account,
+        patch: {
+          postNoDebit: false,
+          ...(!account.postNoCredit && { restrictionReason: null }),
+        },
+      },
+      this.db,
+    );
 
     return plainToInstance(GenericRespDto, {
       message: 'account successfully removed from post no debit (PnD)',
@@ -881,17 +967,13 @@ export class AccountService {
     const { tenantId, officeId } = user;
 
     const account = await this.accountRepo.findOne({
-      selectFn: (table) => ({
-        id: table.id,
-        status: table.status,
-        pnc: table.postNoCredit,
-      }),
       where: and(
         eq(Accounts.id, accountId),
         eq(Accounts.tenantId, tenantId!),
         ...(isDefined<number>(officeId)
           ? [eq(Accounts.officeId, officeId)]
           : []),
+        isNull(Accounts.deletedAt),
       ),
     });
 
@@ -900,7 +982,7 @@ export class AccountService {
         error_code: 'BCP001',
       });
 
-    if (account.pnc) {
+    if (account.postNoCredit) {
       throw new ApiException(
         ApiErrorCode.BadRequest,
         'account already on post no credit',
@@ -910,10 +992,16 @@ export class AccountService {
       );
     }
 
-    await this.accountRepo.update(eq(Accounts.id, accountId), {
-      postNoCredit: true,
-      restrictionReason: dto.restrictionReason,
-    });
+    await this.gAccountService.applyAccountUpdate(
+      {
+        account,
+        patch: {
+          postNoCredit: true,
+          restrictionReason: dto.restrictionReason,
+        },
+      },
+      this.db,
+    );
 
     return plainToInstance(GenericRespDto, {
       message: 'account sucessfully placed on post no credit (PnC)',
@@ -924,18 +1012,13 @@ export class AccountService {
     const { tenantId, officeId } = user;
 
     const account = await this.accountRepo.findOne({
-      selectFn: (table) => ({
-        id: table.id,
-        status: table.status,
-        pnd: table.postNoDebit,
-        pnc: table.postNoCredit,
-      }),
       where: and(
         eq(Accounts.id, accountId),
         eq(Accounts.tenantId, tenantId!),
         ...(isDefined<number>(officeId)
           ? [eq(Accounts.officeId, officeId)]
           : []),
+        isNull(Accounts.deletedAt),
       ),
     });
 
@@ -944,7 +1027,7 @@ export class AccountService {
         error_code: 'UCP001',
       });
 
-    if (!account.pnc) {
+    if (!account.postNoCredit) {
       throw new ApiException(
         ApiErrorCode.BadRequest,
         'account does not have post no credit restriction',
@@ -954,34 +1037,19 @@ export class AccountService {
       );
     }
 
-    await this.accountRepo.update(eq(Accounts.id, accountId), {
-      postNoCredit: false,
-      ...(!account.pnd && { restrictionReason: null }),
-    });
+    await this.gAccountService.applyAccountUpdate(
+      {
+        account,
+        patch: {
+          postNoCredit: false,
+          ...(!account.postNoDebit && { restrictionReason: null }),
+        },
+      },
+      this.db,
+    );
 
     return plainToInstance(GenericRespDto, {
       message: 'account successfully removed from post no credit (PnC)',
     });
-  }
-
-  calculateRepaymentNextDate(
-    date: moment.Moment,
-    frequency: LoanRepaymentFrequency,
-  ): moment.Moment {
-    const nextDate = date.clone();
-    switch (frequency) {
-      case LoanRepaymentFrequency.Weekly:
-        return nextDate.add(1, 'week');
-      case LoanRepaymentFrequency.BiWeekly:
-        return nextDate.add(2, 'weeks');
-      case LoanRepaymentFrequency.Monthly:
-        return nextDate.add(1, 'month');
-      case LoanRepaymentFrequency.Quarterly:
-        return nextDate.add(3, 'months');
-      case LoanRepaymentFrequency.Yearly:
-        return nextDate.add(1, 'year');
-      default:
-        return nextDate.add(1, 'month');
-    }
   }
 }

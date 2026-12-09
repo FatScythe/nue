@@ -13,7 +13,11 @@ import { ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
 
 import { Resources } from '@libs/database';
 import { ParseUUID, type CoreReqUser } from '@libs/common';
-import { PlaceAccountRestrictionDto } from '@libs/common/dto';
+import {
+  CreateLoanAccountDto,
+  CreateSavingsAccountDto,
+  PlaceAccountRestrictionDto,
+} from '@libs/common/dto';
 
 import {
   ApiSuccessResponseData,
@@ -27,12 +31,11 @@ import {
   AccountItemRespDto,
   ActivateAccountDto,
   ActivateAccountRespDto,
-  CreateLoanAccountDto,
   CreateLoanAcctRespDto,
-  CreateSavingsAccountDto,
   CreateSavingsAcctRespDto,
   GetAccountsQueryDto,
   PaginatedAccountsRespDto,
+  UpdateAccountDto,
 } from './dto';
 
 @ApiTags('Accounts')
@@ -103,12 +106,27 @@ export class AccountController {
   @Permissions('account:update')
   @Patch(':id/activate')
   @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Update account name and/or reference' })
+  @ApiSuccessResponseData(ActivateAccountRespDto, {
+    description: 'Account updated successfully',
+  })
+  updateAccount(
+    @Param('id', ParseUUID) accountId: string,
+    @Body() dto: UpdateAccountDto,
+    @GetUser() user: CoreReqUser,
+  ): Promise<GenericRespDto> {
+    return this.accountService.updateAccount({ accountId, dto, user });
+  }
+
+  @Permissions('account:update')
+  @Patch(':id/activate')
+  @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Activate a pending or inactive account' })
   @ApiSuccessResponseData(ActivateAccountRespDto, {
     description: 'Account activated successfully',
   })
   activateAccount(
-    @Param('id') accountId: string,
+    @Param('id', ParseUUID) accountId: string,
     @Body() dto: ActivateAccountDto,
     @GetUser() user: CoreReqUser,
   ): Promise<ActivateAccountRespDto> {
@@ -123,7 +141,7 @@ export class AccountController {
     message: 'Account successfully placed on post no debit (PnD)',
   })
   blockDebitPosting(
-    @Param('id') accountId: string,
+    @Param('id', ParseUUID) accountId: string,
     @Body() dto: PlaceAccountRestrictionDto,
     @GetUser() user: CoreReqUser,
   ): Promise<GenericRespDto> {
@@ -140,7 +158,7 @@ export class AccountController {
     message: 'Account successfully removed from post no debit (PnD)',
   })
   unblockDebitPosting(
-    @Param('id') accountId: string,
+    @Param('id', ParseUUID) accountId: string,
     @GetUser() user: CoreReqUser,
   ): Promise<GenericRespDto> {
     return this.accountService.unblockDebitPosting(accountId, user);
@@ -154,7 +172,7 @@ export class AccountController {
     message: 'Account successfully placed on post no credit (PnC)',
   })
   blockCreditPosting(
-    @Param('id') accountId: string,
+    @Param('id', ParseUUID) accountId: string,
     @Body() dto: PlaceAccountRestrictionDto,
     @GetUser() user: CoreReqUser,
   ): Promise<GenericRespDto> {
@@ -171,7 +189,7 @@ export class AccountController {
     message: 'Account successfully removed from post no credit (PnC)',
   })
   unblockCreditPosting(
-    @Param('id') accountId: string,
+    @Param('id', ParseUUID) accountId: string,
     @GetUser() user: CoreReqUser,
   ): Promise<GenericRespDto> {
     return this.accountService.unblockCreditPosting(accountId, user);
