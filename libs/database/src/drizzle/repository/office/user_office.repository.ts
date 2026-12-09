@@ -88,10 +88,14 @@ export class UserOfficeRepository extends BaseRepository<typeof UserOffices> {
   }
 
   throwDbError(error: unknown, payload?: Record<string, any>): never {
-    const { code, constraint } = extractPgError(error);
+    if (error instanceof CoreException) {
+      throw error;
+    }
 
-    if (code === PgErrorCode.UniqueViolation) {
-      if (constraint === IDX_UO_UNIQUE_USER_OFFICES) {
+    const { pgCode, pgConstraint } = extractPgError(error);
+
+    if (pgCode === PgErrorCode.UniqueViolation) {
+      if (pgConstraint === IDX_UO_UNIQUE_USER_OFFICES) {
         throw this.buildError({
           message: 'A user-office relationship already exists',
           code: 'UNIQUE_USER_OFFICE',
@@ -104,7 +108,7 @@ export class UserOfficeRepository extends BaseRepository<typeof UserOffices> {
         message: 'Duplicate user office record',
         code: 'DUPLICATE_USER_OFFICE',
         httpStatus: HttpStatus.CONFLICT,
-        //  details: { constraint },
+        details: { pgConstraint, pgCode },
       });
     }
 

@@ -110,11 +110,18 @@ export class OfficeRepository extends BaseRepository<typeof Offices> {
     return result[0] || null;
   }
 
-  throwDbError(error: unknown, payload?: Record<string, any>): never {
-    const { code, constraint } = extractPgError(error);
+  protected override throwDbError(
+    error: unknown,
+    payload?: Record<string, any>,
+  ): never {
+    if (error instanceof CoreException) {
+      throw error;
+    }
 
-    if (code === PgErrorCode.UniqueViolation) {
-      if (constraint === IDX_SINGLE_HQ_OFFICES_TENANT) {
+    const { pgCode, pgConstraint } = extractPgError(error);
+
+    if (pgCode === PgErrorCode.UniqueViolation) {
+      if (pgConstraint === IDX_SINGLE_HQ_OFFICES_TENANT) {
         throw this.buildError({
           message: 'A head office already exists',
           code: 'UNIQUE_OFFICE_HQ',
@@ -123,7 +130,7 @@ export class OfficeRepository extends BaseRepository<typeof Offices> {
         });
       }
 
-      if (constraint === IDX_UNIQUE_OFFICE_CODE) {
+      if (pgConstraint === IDX_UNIQUE_OFFICE_CODE) {
         throw this.buildError({
           message: `Office code ${payload?.code} already exists for this tenant`,
           code: 'UNIQUE_OFFICE_CODE',
@@ -136,8 +143,10 @@ export class OfficeRepository extends BaseRepository<typeof Offices> {
         message: 'Duplicate office record',
         code: 'DUPLICATE_OFFICE',
         httpStatus: HttpStatus.CONFLICT,
+        details: { pgCode, pgConstraint },
       });
     }
-    throw error;
+
+    this.handleBaseDbError(error, payload);
   }
 }

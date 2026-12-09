@@ -9,6 +9,8 @@ import * as schema from '@libs/database/drizzle/schemas';
 import { DatabaseClient, DBTransaction } from '@libs/database/drizzle/types';
 import { CoreException } from '@libs/common';
 
+import { extractPgError, PgErrorCode } from './pg.error';
+
 // checks if it is drizzle col. extract the primitive type else return what was passed...
 type UnwrapColumn<T> = T extends { _: { data: infer D } } ? D : T;
 
@@ -272,8 +274,80 @@ export abstract class BaseRepository<TTable extends PgTable> {
     return result.length > 0;
   }
 
-  throwDbError(error: unknown, payload?: Record<string, any>): never {
-    throw error;
+  protected handleBaseDbError(
+    error: unknown,
+    payload: Record<string, any> = {},
+  ): never {
+    if (error instanceof CoreException) {
+      throw error;
+    }
+
+    const { pgCode, pgConstraint, pgDetail, pgColumn } = extractPgError(error);
+
+    if (pgCode === PgErrorCode.UniqueViolation) {
+      throw this.buildError({
+        code: 'DUPLICATE_RECORD',
+        message: 'duplicate record violates unique constraint',
+        httpStatus: HttpStatus.CONFLICT,
+        details: { pgConstraint, pgDetail, dbPayload: { ...payload } },
+      });
+    }
+
+    if (pgCode === PgErrorCode.ForeignKeyViolation) {
+      throw this.buildError({
+        code: 'INVALID_REFERENCE',
+        message: 'referenced foreign record does not exist',
+        httpStatus: HttpStatus.BAD_REQUEST,
+        details: { pgConstraint, pgDetail, dbPayload: { ...payload } },
+      });
+    }
+
+    if (pgCode === PgErrorCode.NotNullViolation) {
+      throw this.buildError({
+        code: 'MISSING_REQUIRED_FIELD',
+        message: 'missing required record field',
+        httpStatus: HttpStatus.BAD_REQUEST,
+        details: { pgColumn, pgDetail, dbPayload: { ...payload } },
+      });
+    }
+
+    if (pgCode === PgErrorCode.CheckViolation) {
+      throw this.buildError({
+        code: 'CHECK_VIOLATION',
+        message: 'record violates check constraint',
+        httpStatus: HttpStatus.BAD_REQUEST,
+        details: { pgConstraint, pgDetail, dbPayload: { ...payload } },
+      });
+    }
+
+    if (pgCode === PgErrorCode.DeadlockDetected) {
+      throw this.buildError({
+        code: 'DEADLOCK_DETECTED',
+        message: 'transaction deadlock detected, please retry',
+        httpStatus: HttpStatus.CONFLICT,
+        details: { pgConstraint, pgDetail, dbPayload: { ...payload } },
+      });
+    }
+
+    if (pgCode === PgErrorCode.SerializationFailure) {
+      throw this.buildError({
+        code: 'SERIALIZATION_FAILURE',
+        message: 'transaction serialization failure, please retry',
+        httpStatus: HttpStatus.CONFLICT,
+        details: { pgConstraint, pgDetail, dbPayload: { ...payload } },
+      });
+    }
+
+    throw this.buildError({
+      code: 'PERSISTENCE_ERROR',
+      message: 'failed to persist record',
+      httpStatus: HttpStatus.INTERNAL_SERVER_ERROR,
+      details: { pgCode, pgConstraint, pgDetail, dbPayload: { ...payload } },
+    });
+  }
+
+  protected throwDbError(error: unknown, payload?: Record<string, any>): never {
+    this.handleBaseDbError(error, payload);
   }
 
   protected getClient(tx?: DBTransaction): DatabaseClient {

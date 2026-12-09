@@ -1,17 +1,25 @@
 interface PgErrorLike {
   code?: string;
   constraint?: string;
+  detail?: string;
+  column?: string;
   cause?: PgErrorLike;
 }
 
 export function extractPgError(error: unknown): {
-  code?: string;
-  constraint?: string;
+  pgCode?: string;
+  pgConstraint?: string;
+  pgDetail?: string;
+  pgColumn?: string;
 } {
   const err = error as PgErrorLike | undefined;
-  const code = err?.code ?? err?.cause?.code;
-  const constraint = err?.constraint ?? err?.cause?.constraint;
-  return { code, constraint };
+
+  return {
+    pgCode: err?.code ?? err?.cause?.code,
+    pgConstraint: err?.constraint ?? err?.cause?.constraint,
+    pgDetail: err?.detail ?? err?.cause?.detail,
+    pgColumn: err?.column ?? err?.cause?.column,
+  };
 }
 
 export enum PgErrorCode {
