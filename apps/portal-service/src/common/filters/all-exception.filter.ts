@@ -10,6 +10,8 @@ import { HttpAdapterHost } from '@nestjs/core';
 
 import { ValidationError } from 'class-validator';
 
+import { CoreException } from '@libs/common';
+
 const isXML = (str) => /^\s*<[\s\S]*>/.test(str);
 
 const isInternalErrMessage = (message) => {
@@ -45,8 +47,10 @@ export class AllExceptionsFilter implements ExceptionFilter {
         ? exception.getStatus()
         : HttpStatus.INTERNAL_SERVER_ERROR;
 
-    if (process?.env?.NODE_ENV === 'development') {
-      console.log(exception);
+    const isDevelopment = process?.env?.NODE_ENV === 'development';
+
+    if (isDevelopment) {
+      this.logger.debug('EXCEPTION', { exception });
     }
 
     let errorCode =
@@ -60,6 +64,24 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
       if (exception instanceof HttpException) {
         errorDetails = exception.getResponse();
+      } else if (exception instanceof CoreException) {
+        statusCode = exception.httpStatus;
+        errorCode = exception.code;
+        const rawDetails = (exception.details ?? {}) as Record<string, unknown>;
+
+        if (isDevelopment) {
+          errorDetails = rawDetails;
+        } else {
+          const {
+            pgCode: _pgCode,
+            pgConstraint: _pgConstraint,
+            pgDetail: _pgDetail,
+            pgColumn: _pgColumn,
+            dbPayload: _dbPayload,
+            ...safeDetails
+          } = rawDetails;
+          errorDetails = safeDetails;
+        }
       } else if (exception instanceof Error) {
         statusCode = 400;
       }

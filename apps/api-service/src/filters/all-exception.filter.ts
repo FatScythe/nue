@@ -28,8 +28,10 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const response = ctx.getResponse<Response>();
     const request = ctx.getRequest<Request>();
 
-    if (process.env.NODE_ENV === 'development') {
-      console.log({ exception });
+    const isDevelopment = process.env.NODE_ENV === 'development';
+
+    if (isDevelopment) {
+      this.logger.debug('EXCEPTION', { exception });
     }
 
     let httpStatus = HttpStatus.INTERNAL_SERVER_ERROR;
@@ -48,7 +50,23 @@ export class AllExceptionsFilter implements ExceptionFilter {
       httpStatus = exception.httpStatus;
       errorCode = exception.code;
       message = exception.message;
-      meta = exception.details || {};
+
+      const rawDetails = (exception.details ?? {}) as Record<string, unknown>;
+
+      if (isDevelopment) {
+        meta = rawDetails;
+      } else {
+        const {
+          pgCode: _pgCode,
+          pgConstraint: _pgConstraint,
+          pgDetail: _pgDetail,
+          pgColumn: _pgColumn,
+          dbPayload: _dbPayload,
+          ...safeDetails
+        } = rawDetails;
+
+        meta = safeDetails;
+      }
     }
     // handle the specific case where exception is an Array of ValidationErrors
     else if (
