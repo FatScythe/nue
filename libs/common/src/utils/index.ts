@@ -287,6 +287,19 @@ export const calculatePaginationMeta = (
   };
 };
 
+export function emptyPaginatedResponse<T = never>(
+  page: number,
+  limit: number,
+): {
+  data: T[];
+  meta: ReturnType<typeof calculatePaginationMeta>;
+} {
+  return {
+    data: [],
+    meta: calculatePaginationMeta(0, page, limit),
+  };
+}
+
 export const isEmail = (variable: any): variable is string => {
   if (!isDefined(variable)) return false;
 
