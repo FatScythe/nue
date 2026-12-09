@@ -180,24 +180,24 @@ export class GCustomerService {
 
       createdCustomer = inserted;
     } catch (error) {
-      const { code, constraint } = extractPgError(error);
+      const { pgCode, pgConstraint } = extractPgError(error);
 
-      if (code === PgErrorCode.UniqueViolation) {
-        if (constraint === IDX_UNIQUE_CUSTOMERS_EMAIL_TENANT) {
+      if (pgCode === PgErrorCode.UniqueViolation) {
+        if (pgConstraint === IDX_UNIQUE_CUSTOMERS_EMAIL_TENANT) {
           this.throwError({
             message: 'customer with email already exist',
             code: 'DUPLICATE_CUSTOMER_EMAIL',
             httpStatus: HttpStatus.BAD_REQUEST,
-            details: { emailAddress: normalizedEmail, constraint },
+            details: { emailAddress: normalizedEmail, pgConstraint },
           });
         }
 
-        if (constraint === IDX_UNIQUE_CUSTOMERS_EXTERNALID_TENANT) {
+        if (pgConstraint === IDX_UNIQUE_CUSTOMERS_EXTERNALID_TENANT) {
           this.throwError({
             message: 'customer with externalId already exist',
             code: 'DUPLICATE_CUSTOMER_EXTERNAL_ID',
             httpStatus: HttpStatus.BAD_REQUEST,
-            details: { externalId: data.externalId, constraint },
+            details: { externalId: data.externalId, pgConstraint },
           });
         }
 
@@ -205,7 +205,7 @@ export class GCustomerService {
           message: 'duplicate customer record',
           code: 'DUPLICATE_CUSTOMER',
           httpStatus: HttpStatus.BAD_REQUEST,
-          details: { constraint },
+          details: { pgConstraint },
         });
       }
 
@@ -319,15 +319,15 @@ export class GCustomerService {
 
       updatedCustomer = updated;
     } catch (error) {
-      const { code, constraint } = extractPgError(error);
+      const { pgCode, pgConstraint } = extractPgError(error);
 
-      if (code === PgErrorCode.UniqueViolation) {
-        if (constraint === IDX_UNIQUE_CUSTOMERS_EXTERNALID_TENANT) {
+      if (pgCode === PgErrorCode.UniqueViolation) {
+        if (pgConstraint === IDX_UNIQUE_CUSTOMERS_EXTERNALID_TENANT) {
           this.throwError({
             message: 'customer with externalId already exist',
             code: 'DUPLICATE_CUSTOMER_EXTERNAL_ID',
             httpStatus: HttpStatus.BAD_REQUEST,
-            details: { externalId: data.externalId, constraint },
+            details: { externalId: data.externalId, pgConstraint },
           });
         }
 
@@ -335,7 +335,7 @@ export class GCustomerService {
           message: 'duplicate customer record',
           code: 'DUPLICATE_CUSTOMER',
           httpStatus: HttpStatus.BAD_REQUEST,
-          details: { constraint },
+          details: { pgConstraint },
         });
       }
 
