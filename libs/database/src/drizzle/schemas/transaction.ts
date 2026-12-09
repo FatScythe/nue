@@ -67,7 +67,10 @@ export const Transactions = pgTable(
       .notNull(),
     reference: text('reference').notNull(), // handled via tenant unique index...
     narration: text('narration'),
-    metadata: jsonb('metadata').default({}).notNull(),
+    metadata: jsonb('metadata')
+      .$type<Record<string, any>>()
+      .default({})
+      .notNull(),
     createdBy: varchar('created_by', { length: 36 })
       .references(() => Users.id, {
         onDelete: 'restrict',
