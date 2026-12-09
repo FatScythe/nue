@@ -11,11 +11,7 @@ import {
 
 import { DEFAULT_MALE_ACCOUNT_ID } from '@libs/database';
 import { IsNumericString, IsValidReference } from '@libs/common';
-
-export enum TransferDirection {
-  AccountToGl = 'account_to_gl',
-  GlToAccount = 'gl_to_account',
-}
+import { TransferDirection } from '@libs/modules';
 
 export class AccountGlTransferDto {
   @ApiProperty({
