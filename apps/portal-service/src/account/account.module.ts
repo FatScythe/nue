@@ -1,0 +1,21 @@
+import { Module } from '@nestjs/common';
+
+import { DatabaseModule } from '@libs/database';
+import { CalculatorModule } from '@libs/common';
+import { GAccountModule } from '@libs/modules';
+
+import { TransactionModule } from '../transaction/transaction.module';
+import { AccountController } from './account.controller';
+import { AccountService } from './account.service';
+
+@Module({
+  imports: [
+    DatabaseModule,
+    TransactionModule,
+    GAccountModule,
+    CalculatorModule,
+  ],
+  controllers: [AccountController],
+  providers: [AccountService],
+})
+export class AccountModule {}

@@ -11,9 +11,10 @@ import { AccountProductModule } from './account-product/account-product.module';
 import { KycModule } from './kyc/kyc.module';
 import { TransactionModule } from './transaction/transaction.module';
 import { OfficeModule } from './office/office.module';
+import { AccountModule } from './account/account.module';
 
 @Module({
-  imports: [PConfigModule, AuthModule, UserModule, RoleModule, CustomerModule, AccountProductModule, KycModule, TransactionModule, OfficeModule],
+  imports: [PConfigModule, AuthModule, UserModule, RoleModule, CustomerModule, AccountProductModule, KycModule, TransactionModule, OfficeModule, AccountModule],
   controllers: [PortalServiceController],
   providers: [PortalService],
 })
