@@ -85,7 +85,7 @@ export class RoleService {
       );
     }
 
-    return { message: 'role created sucessfully' };
+    return { message: 'Role created sucessfully' };
   }
 
   async updateRole({
@@ -154,7 +154,7 @@ export class RoleService {
       }
     }
 
-    return { message: 'role updated successfully' };
+    return { message: 'Role updated successfully' };
   }
 
   async getAllRoles(query: GetAllRoles, user: PortalReqUser) {
