@@ -4,19 +4,27 @@ import { plainToInstance } from 'class-transformer';
 import { and, eq, isNull } from 'drizzle-orm';
 
 import {
+  AccountProducts,
+  DbClient,
   GeneralLedgerRepository,
   GeneralLedgers,
   GlStatus,
+  LoanDetails,
+  RedisService,
+  SavingsDetails,
 } from '@libs/database';
-import { CoreReqUser } from '@libs/common';
-import { GetGlAccountsQueryDto, UpdateGlAccountDto } from '@libs/common/dto';
+import { CoreReqUser, TransferPayload } from '@libs/common';
+import {
+  CreateGlAccountDto,
+  GetGlAccountsQueryDto,
+  UpdateGlAccountDto,
+} from '@libs/common/dto';
 import { GLedgerService } from '@libs/modules';
 
 import { GenericRespDto } from '../common/dto';
 import { ApiErrorCode } from '../common/enums';
 import { ApiException } from '../common/exception';
 import {
-  CreateGlAccountDto,
   CreateGlAccountRespDto,
   GlAccountItemRespDto,
   PaginatedGlAccountsRespDto,
@@ -27,6 +35,7 @@ export class AccountingService {
   constructor(
     private readonly generalLedgerRepo: GeneralLedgerRepository,
     private readonly gLedgerService: GLedgerService,
+    private readonly redisService: RedisService,
   ) {}
 
   private get db() {
@@ -143,14 +152,16 @@ export class AccountingService {
     const tenantId = user.tenantId!;
     const updatedBy = user.id;
 
-    let resolvedParentId: string | null | undefined = dto.parentId;
+    let resolvedParentId: string | null | undefined = dto.parentGlId;
     let isParentValidated = false;
 
-    if (dto.parentGlCode) {
+    if (dto.parentGlId ?? dto.parentGlCode) {
       const parent = await this.generalLedgerRepo.findOne({
         selectFn: (gl) => ({ id: gl.id, parentId: gl.parentId }),
         where: and(
-          eq(GeneralLedgers.code, dto.parentGlCode),
+          dto.parentGlId
+            ? eq(GeneralLedgers.id, dto.parentGlId)
+            : eq(GeneralLedgers.code, dto.parentGlCode!),
           eq(GeneralLedgers.tenantId, tenantId),
           isNull(GeneralLedgers.deletedAt),
         ),
@@ -196,5 +207,33 @@ export class AccountingService {
     return plainToInstance(GenericRespDto, {
       message: 'updated general ledger successfully',
     });
+  }
+
+  /**
+   * Executes a multi-leg double-entry general ledger and account transfer.
+   * Validates payload item limits, balanced debit/credit sums, account existence,
+   * direct GL booking permissions, and sufficient available balances with row-level locking.
+   * */
+  async postMultiLegTransfer(
+    payload: TransferPayload,
+    context: {
+      userId: string;
+      officeId: number;
+      tenantId: number;
+      accountProducts?: (typeof AccountProducts.$inferSelect)[];
+      accountDetails?: Array<
+        typeof LoanDetails.$inferSelect | typeof SavingsDetails.$inferSelect
+      >;
+    },
+    dbTrnx?: DbClient,
+  ) {
+    const response = await this.gLedgerService.postMultiLegTransfer(
+      payload,
+      context,
+      dbTrnx ?? this.db,
+      this.redisService,
+    );
+
+    return response;
   }
 }

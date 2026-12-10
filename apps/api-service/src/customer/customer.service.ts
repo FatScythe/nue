@@ -37,10 +37,10 @@ import {
 } from '@libs/common/dto';
 import { GAccountService, GCustomerService, GKycService } from '@libs/modules';
 
+import { AccountingService } from '../accounting/accounting.service';
 import { GenericRespDto } from '../common/dto';
 import { ApiErrorCode } from '../common/enums';
 import { ApiException } from '../common/exception';
-import { TransactionService } from '../transaction/transaction.service';
 import {
   AccountResponseDto,
   ActivateCustomerResponseDto,
@@ -59,7 +59,7 @@ export class CustomerService {
     private readonly calc: Calculator,
     private readonly gAccountService: GAccountService,
     private readonly gCustomerService: GCustomerService,
-    private readonly transactionService: TransactionService,
+    private readonly accountingService: AccountingService,
     private readonly gKycService: GKycService,
     private readonly redisService: RedisService,
   ) {}
@@ -257,8 +257,7 @@ export class CustomerService {
           const resolvedDetails = [...(savingsDetails ? [savingsDetails] : [])];
 
           // handle opening balance posting via multi-leg ledger transfer...
-
-          await this.transactionService.postMultiLegTransfer(
+          await this.accountingService.postMultiLegTransfer(
             {
               comments: `Initial opening balance deposit for account ${accountNumber}`,
               credits: [
@@ -285,7 +284,7 @@ export class CustomerService {
                 ? { accountDetails: resolvedDetails }
                 : {}),
             },
-            { dbTrnx: dbClient },
+            dbClient,
           );
         }
 

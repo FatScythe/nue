@@ -5,7 +5,7 @@ import { DatabaseModule, RedisModule } from '@libs/database';
 import { CalculatorModule } from '@libs/common';
 import { GAccountModule, GCustomerModule, GKycModule } from '@libs/modules';
 
-import { TransactionModule } from '../transaction/transaction.module';
+import { AccountingModule } from '../accounting/accounting.module';
 import { CustomerController } from './customer.controller';
 import { CustomerService } from './customer.service';
 
@@ -16,7 +16,7 @@ import { CustomerService } from './customer.service';
     GKycModule,
     CalculatorModule,
     GAccountModule,
-    TransactionModule,
+    AccountingModule,
     RedisModule,
   ],
   controllers: [CustomerController],

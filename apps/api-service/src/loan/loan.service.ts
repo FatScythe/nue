@@ -33,11 +33,11 @@ import { CreateLoanAccountDto } from '@libs/common/dto';
 import { GAccountService } from '@libs/modules';
 
 import { AccountService } from '../account/account.service';
+import { AccountingService } from '../accounting/accounting.service';
 import { GenericRespDto } from '../common/dto';
 import { ApiErrorCode } from '../common/enums';
 import { ApiException } from '../common/exception';
 import { ICalculateLoanRepayment } from '../common/types';
-import { TransactionService } from '../transaction/transaction.service';
 import {
   ApproveLoanDto,
   CalculateLoanRepaymentDto,
@@ -57,7 +57,7 @@ export class LoanService {
     private readonly accountService: AccountService,
     private readonly accountRepo: AccountRepository,
     private readonly calc: Calculator,
-    private readonly transactionService: TransactionService,
+    private readonly accountingService: AccountingService,
     private readonly gAccountService: GAccountService,
   ) {}
 
@@ -1318,7 +1318,7 @@ export class LoanService {
       const reference = `LOAN-${accountData.id}`;
 
       // delegate multi-leg journal posting, account balance updates, and transaction auditing...
-      await this.transactionService.postMultiLegTransfer(
+      await this.accountingService.postMultiLegTransfer(
         {
           comments: `disburse loan to disbursement account id: ${effectiveDisbursementAccountId}, account number: ${disbursementAccount.accountNumber}`,
           credits: [
@@ -1339,7 +1339,7 @@ export class LoanService {
           tenantId: accountData.tenantId!,
           userId,
         },
-        { dbTrnx: tx },
+        tx,
       );
 
       await tx.insert(Transactions).values({

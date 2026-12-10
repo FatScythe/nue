@@ -30,8 +30,8 @@ import {
 } from '@libs/common/dto';
 import { GAccountService, GCustomerService } from '@libs/modules';
 
+import { AccountingService } from '../accounting/accounting.service';
 import { ClientException } from '../common/exceptions';
-import { TransactionService } from '../transaction/transaction.service';
 
 @Injectable()
 export class CustomerService {
@@ -39,7 +39,7 @@ export class CustomerService {
     private readonly customerRepo: CustomerRepository,
     private readonly gCustomerService: GCustomerService,
     private readonly gAccountService: GAccountService,
-    private readonly transactionService: TransactionService,
+    private readonly accountingService: AccountingService,
   ) {}
 
   private get db() {
@@ -244,7 +244,7 @@ export class CustomerService {
 
           // handle opening balance posting via multi-leg ledger transfer...
 
-          await this.transactionService.postMultiLegTransfer(
+          await this.accountingService.postMultiLegTransfer(
             {
               comments: `Initial opening balance deposit for account ${accountNumber}`,
               credits: [

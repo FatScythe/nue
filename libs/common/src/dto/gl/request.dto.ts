@@ -1,4 +1,4 @@
-import { ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 import { Transform, Type } from 'class-transformer';
 import {
@@ -8,13 +8,71 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Length,
   MaxLength,
   ValidateIf,
 } from 'class-validator';
 
-import { GlCategory, GlStatus } from '@libs/database';
+import { GlCategory, GlNormalBalance, GlStatus } from '@libs/database';
+import { IsValidReference } from '@libs/common';
 
 import { PaginationParamDto } from '../request.dto';
+
+export class CreateGlAccountDto {
+  @ApiProperty({
+    example: '1010',
+    description: 'Unique ledger code per tenant',
+  })
+  @Length(1, 10)
+  @IsValidReference()
+  @IsNotEmpty()
+  code: string;
+
+  @ApiProperty({
+    example: 'Cash and Cash Equivalents',
+    description: 'Name of GL account',
+  })
+  @IsString()
+  @IsNotEmpty()
+  name: string;
+
+  @ApiProperty({
+    enum: GlCategory,
+    example: GlCategory.Asset,
+    description: 'Accounting category',
+  })
+  @IsEnum(GlCategory)
+  @IsNotEmpty()
+  category: GlCategory;
+
+  @ApiPropertyOptional({
+    enum: GlNormalBalance,
+    example: GlNormalBalance.Debit,
+    description:
+      'Normal balance type. Defaults automatically based on category if omitted.',
+  })
+  @IsEnum(GlNormalBalance)
+  @IsOptional()
+  normalBalance?: GlNormalBalance;
+
+  @ApiPropertyOptional({
+    example: '7010',
+    description: 'Parent GL Code for sub-ledgers',
+  })
+  @Length(1, 10)
+  @IsValidReference()
+  @IsOptional()
+  parentGlCode?: string;
+
+  @ApiPropertyOptional({
+    example: true,
+    default: true,
+    description: 'Whether direct journal entries are allowed',
+  })
+  @IsBoolean()
+  @IsOptional()
+  allowDirectBooking?: boolean;
+}
 
 const toOptionalBoolean = ({ value }: { value: unknown }) => {
   if (value === undefined || value === null || value === '') return undefined;
@@ -116,7 +174,7 @@ export class UpdateGlAccountDto {
   @IsOptional()
   @ValidateIf((_, value) => value !== null)
   @IsUUID(7)
-  parentId?: string | null;
+  parentGlId?: string | null;
 
   @ApiPropertyOptional({
     description: 'Parent GL code (alternative to parentId)',

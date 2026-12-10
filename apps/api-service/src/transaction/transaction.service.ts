@@ -3,21 +3,17 @@ import { Injectable } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { isUUID, length } from 'class-validator';
 import { and, desc, eq, ilike, isNull, or } from 'drizzle-orm';
-import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import {
-  AccountProducts,
   AccountProductType,
   Accounts,
   GeneralLedgers,
   GlStatus,
   LoanDetails,
-  RedisService,
   SavingsDetails,
   TransactionRepository,
   Transactions,
 } from '@libs/database';
-import * as schema from '@libs/database/drizzle/schemas';
 //libs...
 import {
   calculatePaginationMeta,
@@ -26,17 +22,16 @@ import {
   CoreException,
   emptyPaginatedResponse,
   isDefined,
-  TransferPayload,
   type CoreReqUser,
 } from '@libs/common';
 import { GetAccountTransactionDto, GetTransactionDto } from '@libs/common/dto';
 import {
   GAccountService,
-  GLedgerService,
   GOfficeService,
   TransferDirection,
 } from '@libs/modules';
 
+import { AccountingService } from '../accounting/accounting.service';
 import { ApiErrorCode } from '../common/enums';
 import { ApiException } from '../common/exception';
 import {
@@ -54,10 +49,9 @@ export class TransactionService {
   constructor(
     private readonly transactionRepo: TransactionRepository,
     private readonly calc: Calculator,
-    private readonly gLedgerService: GLedgerService,
+    private readonly accountingService: AccountingService,
     private readonly gAccountService: GAccountService,
     private readonly gOfficeService: GOfficeService,
-    private readonly redisService: RedisService,
   ) {}
 
   private get db() {
@@ -293,33 +287,33 @@ export class TransactionService {
     });
   }
 
-  /**
-   * Executes a multi-leg double-entry general ledger and account transfer.
-   * Validates payload item limits, balanced debit/credit sums, account existence,
-   * direct GL booking permissions, and sufficient available balances with row-level locking.
-   * */
-  async postMultiLegTransfer(
-    payload: TransferPayload,
-    context: {
-      userId: string;
-      officeId: number;
-      tenantId: number;
-      accountProducts?: (typeof AccountProducts.$inferSelect)[];
-      accountDetails?: Array<
-        typeof LoanDetails.$inferSelect | typeof SavingsDetails.$inferSelect
-      >;
-    },
-    opts?: { dbTrnx?: NodePgDatabase<typeof schema> },
-  ) {
-    const response = await this.gLedgerService.postMultiLegTransfer(
-      payload,
-      context,
-      opts?.dbTrnx || this.db,
-      this.redisService,
-    );
+  // /**
+  //  * Executes a multi-leg double-entry general ledger and account transfer.
+  //  * Validates payload item limits, balanced debit/credit sums, account existence,
+  //  * direct GL booking permissions, and sufficient available balances with row-level locking.
+  //  * */
+  // async postMultiLegTransfer(
+  //   payload: TransferPayload,
+  //   context: {
+  //     userId: string;
+  //     officeId: number;
+  //     tenantId: number;
+  //     accountProducts?: (typeof AccountProducts.$inferSelect)[];
+  //     accountDetails?: Array<
+  //       typeof LoanDetails.$inferSelect | typeof SavingsDetails.$inferSelect
+  //     >;
+  //   },
+  //   opts?: { dbTrnx?: NodePgDatabase<typeof schema> },
+  // ) {
+  //   const response = await this.gLedgerService.postMultiLegTransfer(
+  //     payload,
+  //     context,
+  //     opts?.dbTrnx || this.db,
+  //     this.redisService,
+  //   );
 
-    return response;
-  }
+  //   return response;
+  // }
 
   async transferAccountToAccount(
     dto: AccountToAccountTransferDto,
@@ -417,23 +411,26 @@ export class TransactionService {
       }
     }
 
-    const { transactionId, journalId } = await this.postMultiLegTransfer(
-      {
-        comments:
-          dto.narration ||
-          `fund transfer from accountId ${dto.senderAccountId} to ${dto.receiverAccountId}`,
-        credits: [{ accountId: dto.receiverAccountId, amountMajor }],
-        debits: [{ accountId: dto.senderAccountId, amountMajor }],
-        operationType: 'debit',
-        referenceNumber: dto.reference,
-        ...(feeGlId && { fee: { amountMajor: feeAmountMajor, glId: feeGlId } }),
-      },
-      {
-        officeId: officeId ?? senderAcc.officeId,
-        tenantId: senderAcc.tenantId,
-        userId,
-      },
-    );
+    const { transactionId, journalId } =
+      await this.accountingService.postMultiLegTransfer(
+        {
+          comments:
+            dto.narration ||
+            `fund transfer from accountId ${dto.senderAccountId} to ${dto.receiverAccountId}`,
+          credits: [{ accountId: dto.receiverAccountId, amountMajor }],
+          debits: [{ accountId: dto.senderAccountId, amountMajor }],
+          operationType: 'debit',
+          referenceNumber: dto.reference,
+          ...(feeGlId && {
+            fee: { amountMajor: feeAmountMajor, glId: feeGlId },
+          }),
+        },
+        {
+          officeId: officeId ?? senderAcc.officeId,
+          tenantId: senderAcc.tenantId,
+          userId,
+        },
+      );
 
     return {
       message: 'transfer completed successfully',
@@ -542,25 +539,26 @@ export class TransactionService {
       dto.narration || `gl transfer for account ${account.id}`
     ).toLowerCase();
 
-    const { journalId, transactionId } = await this.postMultiLegTransfer(
-      {
-        comments,
-        credits: isAccountToGl
-          ? [{ glAccountId: targetGl.id, amountMajor }]
-          : [],
-        debits: isAccountToGl
-          ? []
-          : [{ glAccountId: targetGl.id, amountMajor }],
-        customerAccounts: [{ accountId: account.id, amountMajor }],
-        operationType: isAccountToGl ? 'debit' : 'credit',
-        referenceNumber: dto.reference,
-      },
-      {
-        officeId: officeId ?? account.officeId,
-        tenantId: account.tenantId,
-        userId,
-      },
-    );
+    const { journalId, transactionId } =
+      await this.accountingService.postMultiLegTransfer(
+        {
+          comments,
+          credits: isAccountToGl
+            ? [{ glAccountId: targetGl.id, amountMajor }]
+            : [],
+          debits: isAccountToGl
+            ? []
+            : [{ glAccountId: targetGl.id, amountMajor }],
+          customerAccounts: [{ accountId: account.id, amountMajor }],
+          operationType: isAccountToGl ? 'debit' : 'credit',
+          referenceNumber: dto.reference,
+        },
+        {
+          officeId: officeId ?? account.officeId,
+          tenantId: account.tenantId,
+          userId,
+        },
+      );
 
     return {
       message: 'transfer completed successfully',

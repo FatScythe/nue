@@ -13,12 +13,15 @@ import { ApiOperation, ApiParam, ApiSecurity, ApiTags } from '@nestjs/swagger';
 
 import { Resources } from '@libs/database';
 import { ParseUUID, type CoreReqUser } from '@libs/common';
-import { GetGlAccountsQueryDto, UpdateGlAccountDto } from '@libs/common/dto';
+import {
+  CreateGlAccountDto,
+  GetGlAccountsQueryDto,
+  UpdateGlAccountDto,
+} from '@libs/common/dto';
 
 import { ApiSuccessResponseData, GetUser, Scope } from '../common/decorator';
 import { AccountingService } from './accounting.service';
 import {
-  CreateGlAccountDto,
   CreateGlAccountRespDto,
   GlAccountItemRespDto,
   PaginatedGlAccountsRespDto,

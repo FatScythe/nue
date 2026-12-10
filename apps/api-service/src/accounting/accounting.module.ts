@@ -1,15 +1,16 @@
 import { Module } from '@nestjs/common';
 
 //libs...
-import { DatabaseModule } from '@libs/database';
+import { DatabaseModule, RedisModule } from '@libs/database';
 import { GLedgerModule } from '@libs/modules';
 
 import { AccountingController } from './accounting.controller';
 import { AccountingService } from './accounting.service';
 
 @Module({
-  imports: [DatabaseModule, GLedgerModule],
+  imports: [DatabaseModule, GLedgerModule, RedisModule],
   controllers: [AccountingController],
   providers: [AccountingService],
+  exports: [AccountingService],
 })
 export class AccountingModule {}

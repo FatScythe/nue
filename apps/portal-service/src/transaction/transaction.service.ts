@@ -4,14 +4,11 @@ import { isUUID, length } from 'class-validator';
 import { and, desc, eq, ilike, isNull, or } from 'drizzle-orm';
 
 import {
-  AccountProducts,
   AccountProductType,
   Accounts,
-  DbClient,
   GeneralLedgers,
   GlStatus,
   LoanDetails,
-  RedisService,
   SavingsDetails,
   TransactionRepository,
   Transactions,
@@ -24,16 +21,15 @@ import {
   emptyPaginatedResponse,
   isDefined,
   PortalReqUser,
-  TransferPayload,
 } from '@libs/common';
 import { GetAccountTransactionDto, GetTransactionDto } from '@libs/common/dto';
 import {
   GAccountService,
-  GLedgerService,
   GOfficeService,
   TransferDirection,
 } from '@libs/modules';
 
+import { AccountingService } from '../accounting/accounting.service';
 import { ClientException } from '../common/exceptions';
 import { AccountGlTransferDto, AccountToAccountTransferDto } from './dto';
 
@@ -44,10 +40,9 @@ export class TransactionService {
   constructor(
     private readonly transactionRepo: TransactionRepository,
     private readonly calc: Calculator,
-    private readonly gLedgerService: GLedgerService,
     private readonly gAccountService: GAccountService,
     private readonly gOfficeService: GOfficeService,
-    private readonly redisService: RedisService,
+    private readonly accountingService: AccountingService,
   ) {}
 
   private get db() {
@@ -292,33 +287,33 @@ export class TransactionService {
     };
   }
 
-  /**
-   * Executes a multi-leg double-entry general ledger and account transfer.
-   * Validates payload item limits, balanced debit/credit sums, account existence,
-   * direct GL booking permissions, and sufficient available balances with row-level locking.
-   * */
-  async postMultiLegTransfer(
-    payload: TransferPayload,
-    context: {
-      userId: string;
-      officeId: number;
-      tenantId: number;
-      accountProducts?: (typeof AccountProducts.$inferSelect)[];
-      accountDetails?: Array<
-        typeof LoanDetails.$inferSelect | typeof SavingsDetails.$inferSelect
-      >;
-    },
-    dbTrnx?: DbClient,
-  ) {
-    const response = await this.gLedgerService.postMultiLegTransfer(
-      payload,
-      context,
-      dbTrnx || this.db,
-      this.redisService,
-    );
+  // /**
+  //  * Executes a multi-leg double-entry general ledger and account transfer.
+  //  * Validates payload item limits, balanced debit/credit sums, account existence,
+  //  * direct GL booking permissions, and sufficient available balances with row-level locking.
+  //  * */
+  // async postMultiLegTransfer(
+  //   payload: TransferPayload,
+  //   context: {
+  //     userId: string;
+  //     officeId: number;
+  //     tenantId: number;
+  //     accountProducts?: (typeof AccountProducts.$inferSelect)[];
+  //     accountDetails?: Array<
+  //       typeof LoanDetails.$inferSelect | typeof SavingsDetails.$inferSelect
+  //     >;
+  //   },
+  //   dbTrnx?: DbClient,
+  // ) {
+  //   const response = await this.gLedgerService.postMultiLegTransfer(
+  //     payload,
+  //     context,
+  //     dbTrnx || this.db,
+  //     this.redisService,
+  //   );
 
-    return response;
-  }
+  //   return response;
+  // }
 
   async transferAccountToAccount(
     dto: AccountToAccountTransferDto,
@@ -414,7 +409,7 @@ export class TransactionService {
       }
     }
 
-    await this.postMultiLegTransfer(
+    await this.accountingService.postMultiLegTransfer(
       {
         comments:
           dto.narration ||
@@ -533,7 +528,7 @@ export class TransactionService {
       dto.narration || `gl transfer for account ${account.id}`
     ).toLowerCase();
 
-    await this.postMultiLegTransfer(
+    await this.accountingService.postMultiLegTransfer(
       {
         comments,
         credits: isAccountToGl

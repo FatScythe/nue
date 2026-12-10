@@ -4,17 +4,12 @@ import { DatabaseModule } from '@libs/database';
 import { CalculatorModule } from '@libs/common';
 import { GAccountModule } from '@libs/modules';
 
-import { TransactionModule } from '../transaction/transaction.module';
+import { AccountingModule } from '../accounting/accounting.module';
 import { AccountController } from './account.controller';
 import { AccountService } from './account.service';
 
 @Module({
-  imports: [
-    DatabaseModule,
-    TransactionModule,
-    GAccountModule,
-    CalculatorModule,
-  ],
+  imports: [DatabaseModule, AccountingModule, GAccountModule, CalculatorModule],
   controllers: [AccountController],
   providers: [AccountService],
 })

@@ -38,8 +38,8 @@ import {
 } from '@libs/common/dto';
 import { GAccountService } from '@libs/modules';
 
+import { AccountingService } from '../accounting/accounting.service';
 import { ClientException } from '../common/exceptions';
-import { TransactionService } from '../transaction/transaction.service';
 
 @Injectable()
 export class AccountService {
@@ -49,7 +49,7 @@ export class AccountService {
     private readonly accountRepo: AccountRepository,
     private readonly calc: Calculator,
     private readonly gAccountService: GAccountService,
-    private readonly transactionService: TransactionService,
+    private readonly accountingService: AccountingService,
   ) {}
 
   private get db() {
@@ -243,7 +243,7 @@ export class AccountService {
         if (hasOpeningBalance && cashGlId) {
           const resolvedDetails = [...(savingsDetails ? [savingsDetails] : [])];
 
-          await this.transactionService.postMultiLegTransfer(
+          await this.accountingService.postMultiLegTransfer(
             {
               comments: `Initial opening balance deposit for account ${accountNumber}`,
               credits: [

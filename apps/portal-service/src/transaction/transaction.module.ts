@@ -1,9 +1,10 @@
 import { Module } from '@nestjs/common';
 
-import { DatabaseModule, RedisModule } from '@libs/database';
+import { DatabaseModule } from '@libs/database';
 import { CalculatorModule } from '@libs/common';
-import { GAccountModule, GLedgerModule, GOfficeModule } from '@libs/modules';
+import { GAccountModule, GOfficeModule } from '@libs/modules';
 
+import { AccountingModule } from '../accounting/accounting.module';
 import { TransactionController } from './transaction.controller';
 import { TransactionService } from './transaction.service';
 
@@ -11,10 +12,9 @@ import { TransactionService } from './transaction.service';
   imports: [
     DatabaseModule,
     CalculatorModule,
-    GLedgerModule,
     GAccountModule,
     GOfficeModule,
-    RedisModule,
+    AccountingModule,
   ],
   controllers: [TransactionController],
   providers: [TransactionService],

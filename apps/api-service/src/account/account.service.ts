@@ -45,10 +45,10 @@ import {
 } from '@libs/common/dto';
 import { GAccountService } from '@libs/modules';
 
+import { AccountingService } from '../accounting/accounting.service';
 import { GenericRespDto } from '../common/dto';
 import { ApiErrorCode } from '../common/enums';
 import { ApiException } from '../common/exception';
-import { TransactionService } from '../transaction/transaction.service';
 import {
   AccountItemRespDto,
   ActivateAccountDto,
@@ -69,7 +69,7 @@ export class AccountService {
     private readonly customerRepo: CustomerRepository,
     private readonly generalLedgerRepo: GeneralLedgerRepository,
     private readonly calc: Calculator,
-    private readonly transactionService: TransactionService,
+    private readonly accountingService: AccountingService,
     private readonly gAccountService: GAccountService,
   ) {}
 
@@ -246,7 +246,7 @@ export class AccountService {
       if (hasOpeningBalance && cashGlId) {
         const resolvedDetails = [...(savingsDetails ? [savingsDetails] : [])];
 
-        await this.transactionService.postMultiLegTransfer(
+        await this.accountingService.postMultiLegTransfer(
           {
             comments: `Initial opening balance deposit for account ${accountNumber}`,
             credits: [
@@ -273,7 +273,7 @@ export class AccountService {
               ? { accountDetails: resolvedDetails }
               : {}),
           },
-          { dbTrnx: tx },
+          tx,
         );
       }
 
