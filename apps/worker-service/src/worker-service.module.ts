@@ -8,7 +8,7 @@ import {
   RedisModule,
 } from '@libs/database';
 import { CalculatorModule } from '@libs/common';
-import { GAccountModule, GLedgerModule } from '@libs/modules';
+import { GAccountModule, GLedgerModule, GLienModule } from '@libs/modules';
 import {
   BackgroundProcessModule,
   BULLMQ_DEFAULT_QUEUE,
@@ -39,6 +39,7 @@ import { WorkerService } from './worker-service.service';
     EmailModule,
     GLedgerModule,
     GAccountModule,
+    GLienModule,
     BullModule.forRootAsync({
       imports: [ConfigModule],
       inject: [ConfigService],

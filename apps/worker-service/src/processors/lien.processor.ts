@@ -2,18 +2,14 @@ import { OnWorkerEvent, Processor } from '@nestjs/bullmq';
 import { Inject, Logger } from '@nestjs/common';
 
 import { Job } from 'bullmq';
-import { and, eq, isNotNull, lte } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, lte } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import moment from 'moment';
 
-import {
-  Accounts,
-  DATABASE_CONNECTION,
-  Liens,
-  LienStatus,
-} from '@libs/database';
+import { DATABASE_CONNECTION, Liens, LienStatus } from '@libs/database';
 import * as schema from '@libs/database/drizzle/schemas';
-import { Calculator, LIEN_EXPIRATION_SWEEP_HOURS } from '@libs/common';
+import { LIEN_EXPIRATION_SWEEP_HOURS } from '@libs/common';
+import { GLienService } from '@libs/modules';
 // libs...
 import {
   BackgroundProcess,
@@ -35,8 +31,8 @@ export class LienProcessor extends BaseWorkerHost {
   constructor(
     @Inject(DATABASE_CONNECTION)
     private readonly db: NodePgDatabase<typeof schema>,
-    private readonly calculator: Calculator,
     private readonly backgroundProcess: BackgroundProcess,
+    private readonly gLienService: GLienService,
   ) {
     super();
   }
@@ -60,7 +56,7 @@ export class LienProcessor extends BaseWorkerHost {
 
   /**
    * Cron sweep job: finds active liens expiring within the lookahead window
-   * and dispatches them to BullMQ with exact delay timing.
+   * and dispatches them to BullMQ in chunks with exact delay timing.
    */
   async handleLienExpiration(job: Job): Promise<string> {
     this.logger.log(
@@ -71,9 +67,8 @@ export class LienProcessor extends BaseWorkerHost {
     const lookaheadTime = moment(now)
       .add(LIEN_EXPIRATION_SWEEP_HOURS, 'hours')
       .toDate();
-    const BATCH_SIZE = 100; // NB: this is a bug waiting to happen, if we have over 150 lien, use chunks...
+    const CHUNK_SIZE = 100;
 
-    // fetch active liens that have passed expiration OR will expire in the next 2 hours...
     const targetLiens = await this.db
       .select({
         id: Liens.id,
@@ -85,11 +80,11 @@ export class LienProcessor extends BaseWorkerHost {
       .where(
         and(
           eq(Liens.status, LienStatus.Active),
+          isNull(Liens.deletedAt),
           isNotNull(Liens.expiresAt),
           lte(Liens.expiresAt, lookaheadTime),
         ),
-      )
-      .limit(BATCH_SIZE);
+      );
 
     if (targetLiens.length === 0) {
       this.logger.log(
@@ -99,104 +94,43 @@ export class LienProcessor extends BaseWorkerHost {
     }
 
     this.logger.log(
-      `[LIEN_PROCESSOR]: Found ${targetLiens.length} liens due for expiration. Queueing individual jobs...`,
+      `[LIEN_PROCESSOR]: Found ${targetLiens.length} liens due for expiration. Queueing in chunks of ${CHUNK_SIZE}...`,
     );
 
     let queuedCount = 0;
 
-    for (const lien of targetLiens) {
-      const expiresAtMoment = moment(lien.expiresAt);
-      const delayMs = Math.max(0, expiresAtMoment.diff(moment(now)));
+    for (let i = 0; i < targetLiens.length; i += CHUNK_SIZE) {
+      const chunk = targetLiens.slice(i, i + CHUNK_SIZE);
 
-      await this.backgroundProcess.dispatchLien(
-        LienWorkerEnum.ProcessLienExpiration,
-        {
-          lienId: lien.id,
-          tenantId: lien.tenantId,
-          accountId: lien.accountId,
-        },
-        {
-          jobId: `process-lien-expiration-${lien.id}`,
-          delay: delayMs,
-          removeOnComplete: true,
-          removeOnFail: true,
-        },
+      await Promise.all(
+        chunk.map((lien) => {
+          const expiresAtMoment = moment(lien.expiresAt);
+          const delayMs = Math.max(0, expiresAtMoment.diff(moment(now)));
+
+          return this.backgroundProcess.dispatchLien(
+            LienWorkerEnum.ProcessLienExpiration,
+            {
+              lienId: lien.id,
+              tenantId: lien.tenantId,
+              accountId: lien.accountId,
+            },
+            {
+              jobId: `process-lien-expiration-${lien.id}`,
+              delay: delayMs,
+              removeOnComplete: true,
+              removeOnFail: true,
+            },
+          );
+        }),
       );
 
-      queuedCount++;
+      queuedCount += chunk.length;
     }
 
-    const resultMsg = `[LIEN_PROCESSOR]: Cron sweep completed. Queued ${queuedCount} jobs into BullMQ.`;
+    const resultMsg = `[LIEN_PROCESSOR]: Cron sweep completed. Queued ${queuedCount} jobs into Queue.`;
     this.logger.log(resultMsg);
 
     return resultMsg;
-  }
-
-  /**
-   * core transactional logic to void a lien and restore available balance...
-   */
-  private async expireSingleLien(
-    lienId: string,
-    accountId: string,
-    tenantId: number,
-  ): Promise<void> {
-    await this.db.transaction(async (tx) => {
-      // fetch lien with row lock to ensure concurrency safety
-      const [lien] = await tx
-        .select()
-        .from(Liens)
-        .where(
-          and(
-            eq(Liens.id, lienId),
-            eq(Liens.accountId, accountId),
-            eq(Liens.tenantId, tenantId),
-          ),
-        )
-        .for('update');
-
-      // idempotency Check: Skip if missing or no longer active...
-      if (!lien || lien.status !== LienStatus.Active) {
-        return;
-      }
-
-      // lock account row before updating balance...
-      const [account] = await tx
-        .select()
-        .from(Accounts)
-        .where(and(eq(Accounts.id, accountId), eq(Accounts.tenantId, tenantId)))
-        .for('update');
-
-      if (!account) {
-        throw new Error(
-          `[LIEN_PROCESSOR]: Account ${accountId} not found for lien ${lienId}`,
-        );
-      }
-
-      // restore available balance (add back lien amount)...
-      const restoredLienAmount = this.calculator.subtract(
-        account.lienAmount,
-        lien.amount,
-      );
-
-      await tx
-        .update(Accounts)
-        .set({
-          lienAmount: BigInt(restoredLienAmount),
-          updatedAt: new Date(),
-        })
-        .where(
-          and(eq(Accounts.id, account.id), eq(Accounts.tenantId, tenantId)),
-        );
-
-      // transition lien status to Voided...
-      await tx
-        .update(Liens)
-        .set({
-          status: LienStatus.Voided,
-          updatedAt: new Date(),
-        })
-        .where(and(eq(Liens.id, lien.id), eq(Liens.tenantId, tenantId)));
-    });
   }
 
   async processLienExpiration(job: Job<any>) {
@@ -206,7 +140,14 @@ export class LienProcessor extends BaseWorkerHost {
         job.data,
       );
 
-    await this.expireSingleLien(lienId, accountId, tenantId);
+    await this.gLienService.releaseLien(
+      {
+        lienId,
+        tenantId,
+        userId: 'SYSTEM',
+      },
+      this.db,
+    );
 
     return `[LIEN_PROCESSOR]: Lien: ${lienId} expired and available balance restored successfully for account: ${accountId}`;
   }

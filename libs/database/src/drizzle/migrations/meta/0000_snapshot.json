@@ -1,5 +1,5 @@
 {
-  "id": "e9440c65-d150-4796-bc08-6a7f909c5f59",
+  "id": "cf1a2bf3-eeb9-4a33-9c40-94de7d27be16",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -1987,6 +1987,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "released_by": {
+          "name": "released_by",
+          "type": "varchar(36)",
+          "primaryKey": false,
+          "notNull": false
+        },
         "deleted_at": {
           "name": "deleted_at",
           "type": "timestamp with time zone",
@@ -2119,6 +2125,19 @@
           "tableTo": "users",
           "columnsFrom": [
             "approved_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "liens_released_by_users_id_fk": {
+          "name": "liens_released_by_users_id_fk",
+          "tableFrom": "liens",
+          "tableTo": "users",
+          "columnsFrom": [
+            "released_by"
           ],
           "columnsTo": [
             "id"

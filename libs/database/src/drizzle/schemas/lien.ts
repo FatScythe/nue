@@ -19,6 +19,8 @@ export const lienStatusEnum = pgEnum(
   Object.values(LienStatus) as [string, ...string[]],
 );
 
+export const IDX_UNIQUE_TENANT_REFERENCE = 'idx_liens_tenant_reference_unique';
+
 export const Liens = pgTable(
   'liens',
   {
@@ -49,6 +51,12 @@ export const Liens = pgTable(
         onDelete: 'restrict',
       },
     ), // id of the user or api
+    releasedBy: varchar('released_by', { length: 36 }).references(
+      () => Users.id,
+      {
+        onDelete: 'restrict',
+      },
+    ), // id of the user or api
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()
@@ -59,9 +67,10 @@ export const Liens = pgTable(
   },
   (table) => ({
     // enforces unique reference per tenant...
-    tenantReferenceUniqueIdx: uniqueIndex(
-      'idx_liens_tenant_reference_unique',
-    ).on(table.tenantId, table.reference),
+    tenantReferenceUniqueIdx: uniqueIndex(IDX_UNIQUE_TENANT_REFERENCE).on(
+      table.tenantId,
+      table.reference,
+    ),
     tenantAccountIdx: index('idx_liens_tenant_account').on(
       table.tenantId,
       table.accountId,

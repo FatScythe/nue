@@ -32,3 +32,7 @@ export * from './misc/misc.service';
 // office...
 export * from './office/office.module';
 export * from './office/office.service';
+
+// lien...
+export * from './lien/lien.module';
+export * from './lien/lien.service';

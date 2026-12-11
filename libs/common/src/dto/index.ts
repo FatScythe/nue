@@ -13,3 +13,6 @@ export * from './transaction/request.dto';
 
 // gl
 export * from './gl/request.dto';
+
+// lien
+export * from './lien/request.dto';

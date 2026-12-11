@@ -2,7 +2,7 @@ import { Module } from '@nestjs/common';
 
 import { DatabaseModule } from '@libs/database';
 import { CalculatorModule } from '@libs/common';
-import { GAccountModule } from '@libs/modules';
+import { GAccountModule, GLienModule, GOfficeModule } from '@libs/modules';
 //libs...
 import { BackgroundProcessModule } from '@libs/background-process';
 
@@ -15,6 +15,9 @@ import { LienService } from './lien.service';
     CalculatorModule,
     BackgroundProcessModule,
     GAccountModule,
+    GOfficeModule,
+    GLienModule,
+    CalculatorModule,
   ],
   controllers: [LienController],
   providers: [LienService],
