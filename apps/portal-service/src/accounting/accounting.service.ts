@@ -13,7 +13,11 @@ import {
   SavingsDetails,
 } from '@libs/database';
 import { PortalReqUser, TransferPayload } from '@libs/common';
-import { GetGlAccountsQueryDto, UpdateGlAccountDto } from '@libs/common/dto';
+import {
+  GetGlAccountsQueryDto,
+  GetGlTransactionsQueryDto,
+  UpdateGlAccountDto,
+} from '@libs/common/dto';
 import { GLedgerService } from '@libs/modules';
 
 import { ClientException } from '../common/exceptions';
@@ -137,6 +141,35 @@ export class AccountingService {
     });
 
     return data;
+  }
+
+  async getGlTransactions({
+    glId,
+    query,
+    user,
+  }: {
+    glId: string;
+    query: GetGlTransactionsQueryDto;
+    user: PortalReqUser;
+  }) {
+    const tenantId = user.tenantId!;
+
+    const { data, meta } = await this.gLedgerService.getGlTransactions(
+      {
+        glId,
+        tenantId,
+        page: query.page,
+        limit: query.limit,
+        status: query.status,
+        includeEntryLines: query.includeEntryLines,
+      },
+      this.db,
+    );
+
+    return {
+      data,
+      meta,
+    };
   }
 
   async updateGl({

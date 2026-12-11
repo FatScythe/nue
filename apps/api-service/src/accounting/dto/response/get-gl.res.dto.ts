@@ -34,6 +34,18 @@ export class GlAccountItemRespDto {
   normalBalance: GlNormalBalance;
 
   @Expose()
+  @ApiProperty({ example: '5000.00' })
+  debit: string;
+
+  @Expose()
+  @ApiProperty({ example: '2000.00' })
+  credit: string;
+
+  @Expose()
+  @ApiProperty({ example: '7000.00' })
+  net: string;
+
+  @Expose()
   @ApiPropertyOptional({
     nullable: true,
     example: '0194f1c8-1111-7d90-9c1a-4f3e2d1c0b9a',

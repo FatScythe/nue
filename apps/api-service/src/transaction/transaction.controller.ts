@@ -14,7 +14,11 @@ import { ApiOperation } from '@nestjs/swagger';
 import { ParseUUID, type CoreReqUser } from '@libs/common';
 import { GetAccountTransactionDto, GetTransactionDto } from '@libs/common/dto';
 
-import { ApiSuccessResponseData, GetUser } from '../common/decorator';
+import {
+  ApiSuccessResponseData,
+  GetUser,
+  Permissions,
+} from '../common/decorator';
 import {
   AccountGlTransferDto,
   AccountToAccountTransferDto,
@@ -28,6 +32,7 @@ export class TransactionController {
   constructor(private readonly transactionService: TransactionService) {}
 
   @Get()
+  @Permissions('transaction:read')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Fetch all transaction' })
   @ApiSuccessResponseData(PaginatedTransactionsRespDto, {
@@ -42,6 +47,7 @@ export class TransactionController {
   }
 
   @Get(':accountId')
+  @Permissions('transaction:read')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Fetch account transactions' })
   @ApiSuccessResponseData(PaginatedTransactionsRespDto, {
@@ -61,6 +67,7 @@ export class TransactionController {
   }
 
   @Post('account-to-account')
+  @Permissions('transaction:transfer')
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Transfer funds between two customer accounts' })
   @ApiSuccessResponseData(TransferResp, {
@@ -75,6 +82,7 @@ export class TransactionController {
   }
 
   @Post('gl')
+  @Permissions('transaction:deposit')
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({
     summary:

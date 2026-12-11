@@ -1,12 +1,9 @@
 import {
-  Body,
   Controller,
   Get,
   HttpCode,
   HttpStatus,
   Param,
-  Patch,
-  Post,
   Query,
 } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiSecurity, ApiTags } from '@nestjs/swagger';
@@ -14,17 +11,21 @@ import { ApiOperation, ApiParam, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { Resources } from '@libs/database';
 import { ParseUUID, type CoreReqUser } from '@libs/common';
 import {
-  CreateGlAccountDto,
   GetGlAccountsQueryDto,
-  UpdateGlAccountDto,
+  GetGlTransactionsQueryDto,
 } from '@libs/common/dto';
 
-import { ApiSuccessResponseData, GetUser, Scope } from '../common/decorator';
+import {
+  ApiSuccessResponseData,
+  GetUser,
+  Permissions,
+  Scope,
+} from '../common/decorator';
 import { AccountingService } from './accounting.service';
 import {
-  CreateGlAccountRespDto,
   GlAccountItemRespDto,
   PaginatedGlAccountsRespDto,
+  PaginatedGlTransactionsRespDto,
 } from './dto';
 
 @ApiTags('Accounting')
@@ -34,21 +35,23 @@ import {
 export class AccountingController {
   constructor(private readonly accountingService: AccountingService) {}
 
-  @Post('create-gl')
-  @HttpCode(HttpStatus.CREATED)
-  @ApiOperation({ summary: 'Create a general ledger account' })
-  @ApiSuccessResponseData(CreateGlAccountRespDto, {
-    status: HttpStatus.CREATED,
-    description: 'Created general ledger sucessfully',
-  })
-  async createGlAccount(
-    @GetUser() user: CoreReqUser,
-    @Body() dto: CreateGlAccountDto,
-  ) {
-    return this.accountingService.createGlAccount(dto, user);
-  }
+  // @Post('create-gl')
+  // @Permissions('ledger:create')
+  // @HttpCode(HttpStatus.CREATED)
+  // @ApiOperation({ summary: 'Create a general ledger account' })
+  // @ApiSuccessResponseData(CreateGlAccountRespDto, {
+  //   status: HttpStatus.CREATED,
+  //   description: 'Created general ledger sucessfully',
+  // })
+  // async createGlAccount(
+  //   @GetUser() user: CoreReqUser,
+  //   @Body() dto: CreateGlAccountDto,
+  // ) {
+  //   return this.accountingService.createGlAccount(dto, user);
+  // }
 
   @Get('gls')
+  @Permissions('ledger:read')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'List general ledger accounts with filters and pagination',
@@ -65,6 +68,7 @@ export class AccountingController {
   }
 
   @Get('gls/:glId')
+  @Permissions('ledger:read')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get a single general ledger account by ID' })
   @ApiParam({
@@ -83,23 +87,47 @@ export class AccountingController {
     return this.accountingService.getSingleGl(glId, user);
   }
 
-  @Patch('gls/:glId')
+  @Get('gls/:glId/transactions')
+  @Permissions('ledger:read')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Update a general ledger account' })
+  @ApiOperation({
+    summary: 'List journal transactions for a general ledger account (API)',
+  })
   @ApiParam({
     name: 'glId',
-    description: 'General ledger UUID',
+    description: 'General ledger UUID v7',
     example: '0194f1c8-7a2b-7d90-9c1a-4f3e2d1c0b9a',
   })
-  @ApiSuccessResponseData(GlAccountItemRespDto, {
+  @ApiSuccessResponseData(PaginatedGlTransactionsRespDto, {
     status: HttpStatus.OK,
-    description: 'Updated general ledger successfully',
+    description: 'Fetched general ledger transactions successfully',
   })
-  async updateGl(
+  async getGlTransactions(
     @GetUser() user: CoreReqUser,
     @Param('glId', ParseUUID) glId: string,
-    @Body() dto: UpdateGlAccountDto,
+    @Query() query: GetGlTransactionsQueryDto,
   ) {
-    return this.accountingService.updateGl({ glId, dto, user });
+    return this.accountingService.getGlTransactions({ glId, query, user });
   }
+
+  // @Patch('gls/:glId')
+  // @Permissions('ledger:update')
+  // @HttpCode(HttpStatus.OK)
+  // @ApiOperation({ summary: 'Update a general ledger account' })
+  // @ApiParam({
+  //   name: 'glId',
+  //   description: 'General ledger UUID',
+  //   example: '0194f1c8-7a2b-7d90-9c1a-4f3e2d1c0b9a',
+  // })
+  // @ApiSuccessResponseData(GlAccountItemRespDto, {
+  //   status: HttpStatus.OK,
+  //   description: 'Updated general ledger successfully',
+  // })
+  // async updateGl(
+  //   @GetUser() user: CoreReqUser,
+  //   @Param('glId', ParseUUID) glId: string,
+  //   @Body() dto: UpdateGlAccountDto,
+  // ) {
+  //   return this.accountingService.updateGl({ glId, dto, user });
+  // }
 }

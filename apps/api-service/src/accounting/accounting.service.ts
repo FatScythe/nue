@@ -17,6 +17,7 @@ import { CoreReqUser, TransferPayload } from '@libs/common';
 import {
   CreateGlAccountDto,
   GetGlAccountsQueryDto,
+  GetGlTransactionsQueryDto,
   UpdateGlAccountDto,
 } from '@libs/common/dto';
 import { GLedgerService } from '@libs/modules';
@@ -27,6 +28,7 @@ import { ApiException } from '../common/exception';
 import {
   CreateGlAccountRespDto,
   GlAccountItemRespDto,
+  GlTransactionItemRespDto,
   PaginatedGlAccountsRespDto,
 } from './dto';
 
@@ -137,6 +139,35 @@ export class AccountingService {
       data: plainToInstance(GlAccountItemRespDto, gl, {
         excludeExtraneousValues: true,
       }),
+    };
+  }
+
+  async getGlTransactions({
+    glId,
+    query,
+    user,
+  }: {
+    glId: string;
+    query: GetGlTransactionsQueryDto;
+    user: CoreReqUser;
+  }) {
+    const tenantId = user.tenantId!;
+
+    const result = await this.gLedgerService.getGlTransactions(
+      {
+        glId,
+        tenantId,
+        page: query.page,
+        limit: query.limit,
+        status: query.status,
+        includeEntryLines: query.includeEntryLines,
+      },
+      this.db,
+    );
+
+    return {
+      data: plainToInstance(GlTransactionItemRespDto, result.data),
+      meta: result.meta,
     };
   }
 

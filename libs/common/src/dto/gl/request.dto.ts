@@ -13,8 +13,13 @@ import {
   ValidateIf,
 } from 'class-validator';
 
-import { GlCategory, GlNormalBalance, GlStatus } from '@libs/database';
-import { IsValidReference } from '@libs/common';
+import {
+  GlCategory,
+  GlNormalBalance,
+  GlStatus,
+  JournalEntryStatus,
+} from '@libs/database';
+import { IsValidReference, toOptionalBoolean } from '@libs/common';
 
 import { PaginationParamDto } from '../request.dto';
 
@@ -74,14 +79,6 @@ export class CreateGlAccountDto {
   allowDirectBooking?: boolean;
 }
 
-const toOptionalBoolean = ({ value }: { value: unknown }) => {
-  if (value === undefined || value === null || value === '') return undefined;
-  if (typeof value === 'boolean') return value;
-  if (value === 'true' || value === '1') return true;
-  if (value === 'false' || value === '0') return false;
-  return value;
-};
-
 export class GetGlAccountsQueryDto extends PaginationParamDto {
   @ApiPropertyOptional({
     enum: GlCategory,
@@ -127,6 +124,26 @@ export class GetGlAccountsQueryDto extends PaginationParamDto {
   search?: string;
 }
 
+export class GetGlTransactionsQueryDto extends PaginationParamDto {
+  @ApiPropertyOptional({
+    enum: JournalEntryStatus,
+    description: 'Filter journal entries by posting status',
+    example: JournalEntryStatus.Posted,
+  })
+  @IsOptional()
+  @IsEnum(JournalEntryStatus)
+  status?: JournalEntryStatus;
+
+  @ApiPropertyOptional({
+    description: 'Include all sibling lines for each journal entry on the page',
+    example: false,
+  })
+  @IsOptional()
+  @Transform(toOptionalBoolean)
+  @IsBoolean()
+  includeEntryLines?: boolean;
+}
+
 export class UpdateGlAccountDto {
   @ApiPropertyOptional({
     description: 'Unique general ledger code within the tenant',
@@ -158,13 +175,13 @@ export class UpdateGlAccountDto {
   category?: GlCategory;
 
   @ApiPropertyOptional({
-    enum: GlStatus,
+    enum: [GlStatus.Active, GlStatus.Inactive],
     description: 'General ledger operational status',
     example: GlStatus.Active,
   })
   @IsOptional()
-  @IsEnum(GlStatus)
-  status?: GlStatus;
+  @IsEnum([GlStatus.Active, GlStatus.Inactive])
+  status?: GlStatus.Active | GlStatus.Inactive;
 
   @ApiPropertyOptional({
     description: 'Parent GL UUID v7 (pass null to promote to a top-level GL)',

@@ -2,4 +2,5 @@
 
 // response dtos...
 export * from './response/create-glacct.res.dto';
+export * from './response/get-gl-trnx.dto';
 export * from './response/get-gl.res.dto';

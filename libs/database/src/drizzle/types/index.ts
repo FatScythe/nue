@@ -173,7 +173,6 @@ export const validScopes = [
 
   // ledger...
   `${Resources.Ledger}:read`,
-  `${Resources.Ledger}:create`,
 ] as const satisfies ReadonlyArray<`${Resources}:${string | CRUDOps}`>;
 
 export type ApiScope = (typeof validScopes)[number];

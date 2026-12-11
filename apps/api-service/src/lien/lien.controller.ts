@@ -26,7 +26,12 @@ import {
   PlaceLienDto,
 } from '@libs/common/dto';
 
-import { ApiSuccessResponseData, GetUser, Scope } from '../common/decorator';
+import {
+  ApiSuccessResponseData,
+  GetUser,
+  Permissions,
+  Scope,
+} from '../common/decorator';
 import {
   LienItemRespDto,
   PaginatedLiensRespDto,
@@ -43,6 +48,7 @@ export class LienController {
   constructor(private readonly lienService: LienService) {}
 
   @Get()
+  @Permissions('lien:read')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'List liens with optional filters and pagination' })
   @ApiSuccessResponseData(PaginatedLiensRespDto, {
@@ -57,6 +63,7 @@ export class LienController {
   }
 
   @Get('account/:accountId')
+  @Permissions('lien:read')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'List liens for a specific account' })
   @ApiParam({
@@ -76,6 +83,7 @@ export class LienController {
   }
 
   @Get(':id')
+  @Permissions('lien:read')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get a single lien by ID' })
   @ApiParam({
@@ -94,6 +102,7 @@ export class LienController {
   }
 
   @Post()
+  @Permissions('lien:create')
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Place a lien/hold on customer available balance' })
   @ApiResponse({
@@ -109,6 +118,7 @@ export class LienController {
   }
 
   @Patch(':id/release')
+  @Permissions('lien:release')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Release an active lien' })
   @ApiResponse({
