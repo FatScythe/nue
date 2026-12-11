@@ -19,7 +19,7 @@ import {
 
 import { Resources } from '@libs/database';
 //libs...
-import { ParseUUID, type CoreReqUser } from '@libs/common';
+import { ParseUUID, type ApiReqUser } from '@libs/common';
 import {
   GetAccountLiensQueryDto,
   GetLiensQueryDto,
@@ -56,7 +56,7 @@ export class LienController {
     description: 'Fetched liens successfully',
   })
   async getAllLien(
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
     @Query() query: GetLiensQueryDto,
   ) {
     return this.lienService.getAllLien(query, user);
@@ -75,7 +75,7 @@ export class LienController {
     description: 'Fetched account liens successfully',
   })
   async getAccountLien(
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
     @Param('accountId', ParseUUID) accountId: string,
     @Query() query: GetAccountLiensQueryDto,
   ) {
@@ -95,7 +95,7 @@ export class LienController {
     description: 'Fetched lien successfully',
   })
   async getSingleLien(
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
     @Param('id', ParseUUID) lienId: string,
   ) {
     return this.lienService.getSingleLien(lienId, user);
@@ -113,7 +113,7 @@ export class LienController {
     status: HttpStatus.CREATED,
     description: 'Lien placed successfully',
   })
-  async placeLien(@GetUser() user: CoreReqUser, @Body() dto: PlaceLienDto) {
+  async placeLien(@GetUser() user: ApiReqUser, @Body() dto: PlaceLienDto) {
     return this.lienService.placeLien(dto, user);
   }
 
@@ -130,7 +130,7 @@ export class LienController {
     description: 'Lien released and funds unlocked',
   })
   async releaseLien(
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
     @Param('id', ParseUUID) lienId: string,
   ) {
     return this.lienService.releaseLien(lienId, user);

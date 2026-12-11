@@ -9,7 +9,7 @@ import {
 import { ApiOperation, ApiParam, ApiSecurity, ApiTags } from '@nestjs/swagger';
 
 import { Resources } from '@libs/database';
-import { ParseUUID, type CoreReqUser } from '@libs/common';
+import { ParseUUID, type ApiReqUser } from '@libs/common';
 import {
   GetGlAccountsQueryDto,
   GetGlTransactionsQueryDto,
@@ -44,7 +44,7 @@ export class AccountingController {
   //   description: 'Created general ledger sucessfully',
   // })
   // async createGlAccount(
-  //   @GetUser() user: CoreReqUser,
+  //   @GetUser() user: ApiReqUser,
   //   @Body() dto: CreateGlAccountDto,
   // ) {
   //   return this.accountingService.createGlAccount(dto, user);
@@ -61,7 +61,7 @@ export class AccountingController {
     description: 'Fetched general ledgers successfully',
   })
   async getGls(
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
     @Query() query: GetGlAccountsQueryDto,
   ) {
     return this.accountingService.getGls(query, user);
@@ -81,7 +81,7 @@ export class AccountingController {
     description: 'Fetched general ledger successfully',
   })
   async getSingleGl(
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
     @Param('glId', ParseUUID) glId: string,
   ) {
     return this.accountingService.getSingleGl(glId, user);
@@ -103,7 +103,7 @@ export class AccountingController {
     description: 'Fetched general ledger transactions successfully',
   })
   async getGlTransactions(
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
     @Param('glId', ParseUUID) glId: string,
     @Query() query: GetGlTransactionsQueryDto,
   ) {
@@ -124,7 +124,7 @@ export class AccountingController {
   //   description: 'Updated general ledger successfully',
   // })
   // async updateGl(
-  //   @GetUser() user: CoreReqUser,
+  //   @GetUser() user: ApiReqUser,
   //   @Param('glId', ParseUUID) glId: string,
   //   @Body() dto: UpdateGlAccountDto,
   // ) {

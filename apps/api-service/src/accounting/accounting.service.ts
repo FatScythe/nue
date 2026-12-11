@@ -13,7 +13,7 @@ import {
   RedisService,
   SavingsDetails,
 } from '@libs/database';
-import { CoreReqUser, TransferPayload } from '@libs/common';
+import { ApiReqUser, TransferPayload } from '@libs/common';
 import {
   CreateGlAccountDto,
   GetGlAccountsQueryDto,
@@ -44,7 +44,7 @@ export class AccountingService {
     return this.generalLedgerRepo.dbClient;
   }
 
-  async createGlAccount(dto: CreateGlAccountDto, user: CoreReqUser) {
+  async createGlAccount(dto: CreateGlAccountDto, user: ApiReqUser) {
     const { tenantId, id: userId } = user;
 
     let parentGlId: string | null = null;
@@ -103,7 +103,7 @@ export class AccountingService {
     };
   }
 
-  async getGls(query: GetGlAccountsQueryDto, user: CoreReqUser) {
+  async getGls(query: GetGlAccountsQueryDto, user: ApiReqUser) {
     const tenantId = user.tenantId!;
 
     const result = await this.gLedgerService.getGls(
@@ -126,7 +126,7 @@ export class AccountingService {
     });
   }
 
-  async getSingleGl(glId: string, user: CoreReqUser) {
+  async getSingleGl(glId: string, user: ApiReqUser) {
     const tenantId = user.tenantId!;
 
     const gl = await this.gLedgerService.getSingleGl({
@@ -149,7 +149,7 @@ export class AccountingService {
   }: {
     glId: string;
     query: GetGlTransactionsQueryDto;
-    user: CoreReqUser;
+    user: ApiReqUser;
   }) {
     const tenantId = user.tenantId!;
 
@@ -178,7 +178,7 @@ export class AccountingService {
   }: {
     glId: string;
     dto: UpdateGlAccountDto;
-    user: CoreReqUser;
+    user: ApiReqUser;
   }) {
     const tenantId = user.tenantId!;
     const updatedBy = user.id;

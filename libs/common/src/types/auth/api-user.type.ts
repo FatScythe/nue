@@ -1,7 +1,7 @@
 import { UserType } from '@libs/database/drizzle/enums';
 import { ApiScope } from '@libs/database/drizzle/types';
 
-export type CoreReqUser = {
+export type ApiReqUser = {
   id: string;
   secretKey: string | null;
   whitelistedIps: string[] | null;

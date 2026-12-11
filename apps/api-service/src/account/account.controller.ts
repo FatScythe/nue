@@ -12,7 +12,7 @@ import {
 import { ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
 
 import { Resources } from '@libs/database';
-import { ParseUUID, type CoreReqUser } from '@libs/common';
+import { ParseUUID, type ApiReqUser } from '@libs/common';
 import {
   CreateLoanAccountDto,
   CreateSavingsAccountDto,
@@ -55,7 +55,7 @@ export class AccountController {
   })
   createSavingsAccount(
     @Body() dto: CreateSavingsAccountDto,
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
   ): Promise<CreateSavingsAcctRespDto> {
     return this.accountService.createSavingsAccount(dto, user);
   }
@@ -70,7 +70,7 @@ export class AccountController {
   })
   createLoanAccount(
     @Body() dto: CreateLoanAccountDto,
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
   ): Promise<CreateLoanAcctRespDto> {
     return this.accountService.createLoanAccount(dto, user);
   }
@@ -84,7 +84,7 @@ export class AccountController {
   })
   getAccounts(
     @Query() query: GetAccountsQueryDto,
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
   ): Promise<PaginatedAccountsRespDto> {
     return this.accountService.getAccounts(query, user);
   }
@@ -98,7 +98,7 @@ export class AccountController {
   })
   getSingleAccount(
     @Param('id', ParseUUID) accountId: string,
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
   ): Promise<AccountItemRespDto> {
     return this.accountService.getSingleAccount(accountId, user);
   }
@@ -113,7 +113,7 @@ export class AccountController {
   updateAccount(
     @Param('id', ParseUUID) accountId: string,
     @Body() dto: UpdateAccountDto,
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
   ): Promise<GenericRespDto> {
     return this.accountService.updateAccount({ accountId, dto, user });
   }
@@ -128,7 +128,7 @@ export class AccountController {
   activateAccount(
     @Param('id', ParseUUID) accountId: string,
     @Body() dto: ActivateAccountDto,
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
   ): Promise<ActivateAccountRespDto> {
     return this.accountService.activateAccount(accountId, dto, user);
   }
@@ -143,7 +143,7 @@ export class AccountController {
   blockDebitPosting(
     @Param('id', ParseUUID) accountId: string,
     @Body() dto: PlaceAccountRestrictionDto,
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
   ): Promise<GenericRespDto> {
     return this.accountService.blockDebitPosting({ accountId, dto, user });
   }
@@ -159,7 +159,7 @@ export class AccountController {
   })
   unblockDebitPosting(
     @Param('id', ParseUUID) accountId: string,
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
   ): Promise<GenericRespDto> {
     return this.accountService.unblockDebitPosting(accountId, user);
   }
@@ -174,7 +174,7 @@ export class AccountController {
   blockCreditPosting(
     @Param('id', ParseUUID) accountId: string,
     @Body() dto: PlaceAccountRestrictionDto,
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
   ): Promise<GenericRespDto> {
     return this.accountService.blockCreditPosting({ accountId, dto, user });
   }
@@ -190,7 +190,7 @@ export class AccountController {
   })
   unblockCreditPosting(
     @Param('id', ParseUUID) accountId: string,
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
   ): Promise<GenericRespDto> {
     return this.accountService.unblockCreditPosting(accountId, user);
   }

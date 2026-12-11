@@ -2,7 +2,7 @@ import { Controller, Get, HttpCode, HttpStatus } from '@nestjs/common';
 import { ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
 
 // libs...
-import type { CoreReqUser } from '@libs/common';
+import type { ApiReqUser } from '@libs/common';
 
 import { ApiSuccessResponseData, GetUser, NoToken } from '../common/decorator';
 import { AuthService } from './auth.service';
@@ -21,7 +21,7 @@ export class AuthController {
   @ApiSuccessResponseData(GetAccessRespDto, {
     description: 'Access token successfully generated',
   })
-  getAccessToken(@GetUser() user: CoreReqUser) {
+  getAccessToken(@GetUser() user: ApiReqUser) {
     return this.authService.getAccessToken(user);
   }
 }

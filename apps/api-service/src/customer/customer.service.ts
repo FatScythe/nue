@@ -23,9 +23,9 @@ import {
   Users,
 } from '@libs/database/drizzle/schemas';
 import {
+  ApiReqUser,
   calculatePaginationMeta,
   Calculator,
-  CoreReqUser,
   DATE_FORMAT,
   isDefined,
 } from '@libs/common';
@@ -70,7 +70,7 @@ export class CustomerService {
 
   async createCustomer(
     dto: CreateCustomerDto,
-    user: CoreReqUser,
+    user: ApiReqUser,
   ): Promise<CreateCustomerRespDto> {
     const dbClient = this.db;
     const tenantId = user.tenantId!;
@@ -307,7 +307,7 @@ export class CustomerService {
     });
   }
 
-  async getCustomers(dto: GetCustomersQueryDto, user: CoreReqUser) {
+  async getCustomers(dto: GetCustomersQueryDto, user: ApiReqUser) {
     const page = dto.page ?? 1;
     const limit = dto.limit ?? 10;
     const offset = (page - 1) * limit;
@@ -374,7 +374,7 @@ export class CustomerService {
     });
   }
 
-  async getCustomerWithAccounts(customerId: string, user: CoreReqUser) {
+  async getCustomerWithAccounts(customerId: string, user: ApiReqUser) {
     const officeId = user.officeId;
 
     const rows = await this.customerRepo.findAll({
@@ -541,7 +541,7 @@ export class CustomerService {
     return plainToInstance(GetCustomerWithAccountsResponseDto, result);
   }
 
-  async getSingleCustomer(customerId: string, user: CoreReqUser) {
+  async getSingleCustomer(customerId: string, user: ApiReqUser) {
     const officeId = user.officeId;
 
     const customer = await this.customerRepo.findOne({
@@ -632,7 +632,7 @@ export class CustomerService {
   }: {
     customerId: string;
     dto: UpdateCustomerDto;
-    user: CoreReqUser;
+    user: ApiReqUser;
   }) {
     const tenantId = user.tenantId!;
 
@@ -665,7 +665,7 @@ export class CustomerService {
 
   async activateCustomer(
     customerId: string,
-    user: CoreReqUser,
+    user: ApiReqUser,
   ): Promise<ActivateCustomerResponseDto> {
     const tenantId = user.tenantId!;
 
@@ -691,7 +691,7 @@ export class CustomerService {
   }: {
     customerId: string;
     dto: ChangeCustomerTierDto;
-    user: CoreReqUser;
+    user: ApiReqUser;
   }) {
     const tenantId = user.tenantId!;
 
@@ -747,7 +747,7 @@ export class CustomerService {
   }: {
     customerId: string;
     dto: ChangeCustomerTierDto;
-    user: CoreReqUser;
+    user: ApiReqUser;
   }) {
     await this.gCustomerService.downgradeCustomerTier(
       {

@@ -12,7 +12,7 @@ import { ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
 
 import { Resources } from '@libs/database';
 // libs...
-import { ParseUUID, type CoreReqUser } from '@libs/common';
+import { ParseUUID, type ApiReqUser } from '@libs/common';
 import { CreateLoanAccountDto } from '@libs/common/dto';
 
 import { CreateLoanAcctRespDto } from '../account/dto';
@@ -51,7 +51,7 @@ export class LoanController {
   })
   createLoanAccount(
     @Body() dto: CreateLoanAccountDto,
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
   ): Promise<CreateLoanAcctRespDto> {
     return this.loanService.createLoanAccount(dto, user);
   }
@@ -80,7 +80,7 @@ export class LoanController {
   })
   getSingleLoan(
     @Param('id', ParseUUID) accountId: string,
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
   ): Promise<SingleLoanRespDto> {
     return this.loanService.getSingleLoan(accountId, user);
   }
@@ -95,7 +95,7 @@ export class LoanController {
   approveLoan(
     @Param('id', ParseUUID) accountId: string,
     @Body() dto: ApproveLoanDto,
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
   ) {
     return this.loanService.approveLoan(accountId, dto, user);
   }
@@ -110,7 +110,7 @@ export class LoanController {
   declineLoan(
     @Param('id', ParseUUID) accountId: string,
     @Body() dto: DeclineLoanDto,
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
   ) {
     return this.loanService.declineLoan(accountId, dto, user);
   }
@@ -124,7 +124,7 @@ export class LoanController {
   })
   undoApproval(
     @Param('id', ParseUUID) accountId: string,
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
   ) {
     return this.loanService.undoApproval(accountId, user);
   }
@@ -139,7 +139,7 @@ export class LoanController {
   updateLoanDetails(
     @Param('id', ParseUUID) accountId: string,
     @Body() dto: UpdateLoanDetailsDto,
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
   ) {
     return this.loanService.updateLoanDetails({ accountId, dto, user });
   }
@@ -153,7 +153,7 @@ export class LoanController {
   disburseLoan(
     @Param('id', ParseUUID) accountId: string,
     @Body() dto: DisburseLoanDto,
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
   ) {
     return this.loanService.disburseLoan(accountId, dto, user);
   }

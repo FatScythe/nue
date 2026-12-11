@@ -28,7 +28,7 @@ import {
 } from '@libs/database';
 import * as schema from '@libs/database/drizzle/schemas';
 // libs...
-import { Calculator, CoreReqUser, DATE_FORMAT, isDefined } from '@libs/common';
+import { ApiReqUser, Calculator, DATE_FORMAT, isDefined } from '@libs/common';
 import { CreateLoanAccountDto } from '@libs/common/dto';
 import { GAccountService } from '@libs/modules';
 
@@ -65,7 +65,7 @@ export class LoanService {
     return this.accountRepo.dbClient;
   }
 
-  async createLoanAccount(dto: CreateLoanAccountDto, user: CoreReqUser) {
+  async createLoanAccount(dto: CreateLoanAccountDto, user: ApiReqUser) {
     return await this.accountService.createLoanAccount(dto, user);
   }
 
@@ -110,7 +110,7 @@ export class LoanService {
    */
   async getSingleLoan(
     accountId: string,
-    user: CoreReqUser,
+    user: ApiReqUser,
   ): Promise<SingleLoanRespDto> {
     const tenantId = user.tenantId!;
     const officeId = user.officeId;
@@ -582,7 +582,7 @@ export class LoanService {
   /**
    * approve a pending loan application
    */
-  async approveLoan(accountId: string, dto: ApproveLoanDto, user: CoreReqUser) {
+  async approveLoan(accountId: string, dto: ApproveLoanDto, user: ApiReqUser) {
     const officeId = user.officeId;
     const result = await this.getLoanAccountDetails(
       accountId,
@@ -662,7 +662,7 @@ export class LoanService {
   /**
    * decline a pending loan application
    */
-  async declineLoan(accountId: string, dto: DeclineLoanDto, user: CoreReqUser) {
+  async declineLoan(accountId: string, dto: DeclineLoanDto, user: ApiReqUser) {
     const officeId = user.officeId;
     const result = await this.getLoanAccountDetails(
       accountId,
@@ -714,7 +714,7 @@ export class LoanService {
     });
   }
 
-  async undoApproval(accountId: string, user: CoreReqUser) {
+  async undoApproval(accountId: string, user: ApiReqUser) {
     const officeId = user.officeId;
     const result = await this.getLoanAccountDetails(
       accountId,
@@ -786,7 +786,7 @@ export class LoanService {
   }: {
     accountId: string;
     dto: UpdateLoanDetailsDto;
-    user: CoreReqUser;
+    user: ApiReqUser;
   }) {
     const { tenantId, officeId } = user;
 
@@ -1017,7 +1017,7 @@ export class LoanService {
   async disburseLoan(
     accountId: string,
     dto: DisburseLoanDto,
-    user: CoreReqUser,
+    user: ApiReqUser,
   ) {
     const { tenantId, id: userId, officeId } = user;
     const { disbursementAccountId, repaymentAccountId, disbursementDate } = dto;

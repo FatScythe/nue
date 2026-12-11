@@ -13,7 +13,7 @@ import { ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
 
 import { Resources } from '@libs/database';
 // libs...
-import { ParseUUID, type CoreReqUser } from '@libs/common';
+import { ParseUUID, type ApiReqUser } from '@libs/common';
 import {
   ChangeCustomerTierDto,
   CreateCustomerDto,
@@ -53,7 +53,7 @@ export class CustomerController {
   })
   createCustomer(
     @Body() dto: CreateCustomerDto,
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
   ): Promise<CreateCustomerRespDto> {
     return this.customerService.createCustomer(dto, user);
   }
@@ -68,7 +68,7 @@ export class CustomerController {
   })
   getCustomers(
     @Query() dto: GetCustomersQueryDto,
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
   ): Promise<PaginatedCustomersResponseDto> {
     return this.customerService.getCustomers(dto, user);
   }
@@ -83,7 +83,7 @@ export class CustomerController {
   })
   getCustomerWithAccounts(
     @Param('id', ParseUUID) customerId: string,
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
   ): Promise<GetCustomerWithAccountsResponseDto> {
     return this.customerService.getCustomerWithAccounts(customerId, user);
   }
@@ -98,7 +98,7 @@ export class CustomerController {
   })
   getSingleCustomer(
     @Param('id', ParseUUID) customerId: string,
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
   ): Promise<GetSingleCustomerResponseDto> {
     return this.customerService.getSingleCustomer(customerId, user);
   }
@@ -113,7 +113,7 @@ export class CustomerController {
   })
   updateCustomerProfile(
     @Param('id', ParseUUID) customerId: string,
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
     @Body() dto: UpdateCustomerDto,
   ): Promise<GenericRespDto> {
     return this.customerService.updateCustomer({ customerId, user, dto });
@@ -129,7 +129,7 @@ export class CustomerController {
   })
   activateCustomerProfile(
     @Param('id', ParseUUID) customerId: string,
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
   ): Promise<GenericRespDto> {
     return this.customerService.activateCustomer(customerId, user);
   }
@@ -145,7 +145,7 @@ export class CustomerController {
   upgradeCustomer(
     @Param('id', ParseUUID) customerId: string,
     @Body() dto: ChangeCustomerTierDto,
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
   ): Promise<GenericRespDto> {
     return this.customerService.upgradeCustomerTier({ customerId, dto, user });
   }
@@ -161,7 +161,7 @@ export class CustomerController {
   downgradeCustomer(
     @Param('id', ParseUUID) customerId: string,
     @Body() dto: ChangeCustomerTierDto,
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
   ): Promise<GenericRespDto> {
     return this.customerService.downgradeCustomerTier({
       customerId,

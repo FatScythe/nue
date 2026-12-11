@@ -1,9 +1,9 @@
 import { createParamDecorator, ExecutionContext } from '@nestjs/common';
 
-import { CoreReqUser } from '@libs/common';
+import { PortalReqUser } from '@libs/common';
 
 export const GetUser = createParamDecorator(
-  (data: keyof CoreReqUser | undefined, ctx: ExecutionContext) => {
+  (data: keyof PortalReqUser | undefined, ctx: ExecutionContext) => {
     const request = ctx.switchToHttp().getRequest();
 
     if (request.user) {

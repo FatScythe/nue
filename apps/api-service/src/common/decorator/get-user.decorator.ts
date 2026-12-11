@@ -1,14 +1,14 @@
 import { createParamDecorator, ExecutionContext } from '@nestjs/common';
 
 // libs...
-import { CoreRequest } from '@libs/common';
+import { ApiRequest } from '@libs/common';
 
 import { ApiErrorCode } from '../enums';
 import { ApiException } from '../exception';
 
 export const GetUser = createParamDecorator(
   (data: string | undefined, ctx: ExecutionContext) => {
-    const request = ctx.switchToHttp().getRequest<CoreRequest>();
+    const request = ctx.switchToHttp().getRequest<ApiRequest>();
 
     if (!request.user) {
       throw new ApiException(

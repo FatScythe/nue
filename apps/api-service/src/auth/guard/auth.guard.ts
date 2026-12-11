@@ -11,7 +11,7 @@ import { and, eq, SQL } from 'drizzle-orm';
 
 import { UserRepository, Users, UserStatus, UserType } from '@libs/database';
 // libs...
-import { CoreRequest } from '@libs/common';
+import { ApiRequest } from '@libs/common';
 
 import { IS_NON_TOKEN, IS_PUBLIC_KEY } from '../../common/decorator';
 import { ApiErrorCode } from '../../common/enums';
@@ -39,7 +39,7 @@ export class AuthGuard implements CanActivate {
       context.getClass(),
     ]);
 
-    const request = context.switchToHttp().getRequest<CoreRequest>();
+    const request = context.switchToHttp().getRequest<ApiRequest>();
 
     if (isNoToken) {
       return this.validateNonTokenRequest({
@@ -53,7 +53,7 @@ export class AuthGuard implements CanActivate {
   async validateNonTokenRequest({
     request,
   }: {
-    request: CoreRequest;
+    request: ApiRequest;
   }): Promise<boolean> {
     const rawKey = request.headers['nue-sec-key'] as
       string | string[] | undefined;
@@ -81,7 +81,7 @@ export class AuthGuard implements CanActivate {
   async validateTokenRequest({
     request,
   }: {
-    request: CoreRequest;
+    request: ApiRequest;
   }): Promise<boolean> {
     const authHeader = request.headers['authorization'];
     if (!authHeader?.startsWith('Bearer ')) {
@@ -116,7 +116,7 @@ export class AuthGuard implements CanActivate {
     request,
     queryCondition,
   }: {
-    request: CoreRequest;
+    request: ApiRequest;
     queryCondition: SQL<unknown>;
   }): Promise<boolean> {
     const user = await this.userRepo.findOneWithScope(queryCondition);

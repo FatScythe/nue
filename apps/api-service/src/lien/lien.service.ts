@@ -6,9 +6,9 @@ import moment from 'moment';
 
 import { Accounts, LienRepository } from '@libs/database';
 import {
+  ApiReqUser,
   Calculator,
   CoreException,
-  CoreReqUser,
   isDefined,
   LIEN_EXPIRATION_SWEEP_HOURS,
 } from '@libs/common';
@@ -48,7 +48,7 @@ export class LienService {
 
   private async resolveOfficeId(
     requestedOfficeId: number | undefined,
-    user: CoreReqUser,
+    user: ApiReqUser,
   ) {
     const tenantId = user.tenantId!;
     const userId = user.id;
@@ -76,7 +76,7 @@ export class LienService {
     }
   }
 
-  async getAllLien(query: GetLiensQueryDto, user: CoreReqUser) {
+  async getAllLien(query: GetLiensQueryDto, user: ApiReqUser) {
     const officeId = await this.resolveOfficeId(query.officeId, user);
 
     const { data, meta } = await this.gLienService.getAllLien(
@@ -105,7 +105,7 @@ export class LienService {
   }: {
     accountId: string;
     query: GetAccountLiensQueryDto;
-    user: CoreReqUser;
+    user: ApiReqUser;
   }) {
     const officeId = user.officeId;
 
@@ -154,7 +154,7 @@ export class LienService {
     });
   }
 
-  async getSingleLien(lienId: string, user: CoreReqUser) {
+  async getSingleLien(lienId: string, user: ApiReqUser) {
     const lien = await this.gLienService.getSingleLien(
       {
         lienId,
@@ -169,7 +169,7 @@ export class LienService {
     };
   }
 
-  async placeLien(dto: PlaceLienDto, user: CoreReqUser) {
+  async placeLien(dto: PlaceLienDto, user: ApiReqUser) {
     const lien = await this.gLienService.placeLien(
       {
         tenantId: user.tenantId!,
@@ -214,7 +214,7 @@ export class LienService {
     };
   }
 
-  async releaseLien(lienId: string, user: CoreReqUser) {
+  async releaseLien(lienId: string, user: ApiReqUser) {
     const released = await this.gLienService.releaseLien(
       {
         lienId,

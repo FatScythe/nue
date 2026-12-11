@@ -11,7 +11,7 @@ import {
 import { ApiOperation } from '@nestjs/swagger';
 
 //libs...
-import { ParseUUID, type CoreReqUser } from '@libs/common';
+import { ParseUUID, type ApiReqUser } from '@libs/common';
 import { GetAccountTransactionDto, GetTransactionDto } from '@libs/common/dto';
 
 import {
@@ -41,7 +41,7 @@ export class TransactionController {
   })
   async getTransactions(
     @Query() query: GetTransactionDto,
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
   ) {
     return this.transactionService.getTransactions(query, user);
   }
@@ -57,7 +57,7 @@ export class TransactionController {
   async getAccountTransaction(
     @Param('accountId', ParseUUID) accountId: string,
     @Query() query: GetAccountTransactionDto,
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
   ) {
     return this.transactionService.getAccountTransaction({
       accountId,
@@ -75,7 +75,7 @@ export class TransactionController {
     description: 'Transfer completed successfully',
   })
   async transferAccountToAccount(
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
     @Body() dto: AccountToAccountTransferDto,
   ) {
     return this.transactionService.transferAccountToAccount(dto, user);
@@ -93,7 +93,7 @@ export class TransactionController {
     description: 'Transfer completed successfully',
   })
   async transferBetweenAccountAndGl(
-    @GetUser() user: CoreReqUser,
+    @GetUser() user: ApiReqUser,
     @Body() dto: AccountGlTransferDto,
   ) {
     return this.transactionService.transferBetweenAccountAndGl(dto, user);

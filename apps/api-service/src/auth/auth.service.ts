@@ -5,7 +5,7 @@ import { JwtService } from '@nestjs/jwt';
 import { plainToInstance } from 'class-transformer';
 
 import { RedisService } from '@libs/database';
-import { CoreReqUser, Environment } from '@libs/common';
+import { ApiReqUser, Environment } from '@libs/common';
 
 import { ApiErrorCode } from '../common/enums';
 import { ApiException } from '../common/exception';
@@ -22,7 +22,7 @@ export class AuthService {
     private readonly redisService: RedisService,
   ) {}
 
-  async getAccessToken(user: CoreReqUser): Promise<GetAccessRespDto> {
+  async getAccessToken(user: ApiReqUser): Promise<GetAccessRespDto> {
     const userId = user.id;
 
     if (!userId)

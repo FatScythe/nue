@@ -22,7 +22,7 @@ import {
   CoreException,
   emptyPaginatedResponse,
   isDefined,
-  type CoreReqUser,
+  type ApiReqUser,
 } from '@libs/common';
 import { GetAccountTransactionDto, GetTransactionDto } from '@libs/common/dto';
 import {
@@ -65,7 +65,7 @@ export class TransactionService {
   }: {
     accountId: string;
     query: GetAccountTransactionDto;
-    user: CoreReqUser;
+    user: ApiReqUser;
   }) {
     const tenantId = user.tenantId!;
     const officeId = user.officeId;
@@ -153,7 +153,7 @@ export class TransactionService {
     });
   }
 
-  async getTransactions(query: GetTransactionDto, user: CoreReqUser) {
+  async getTransactions(query: GetTransactionDto, user: ApiReqUser) {
     const tenantId = user.tenantId!;
     const userId = user.id;
     const userOfficeId = user.officeId;
@@ -317,7 +317,7 @@ export class TransactionService {
 
   async transferAccountToAccount(
     dto: AccountToAccountTransferDto,
-    user: CoreReqUser,
+    user: ApiReqUser,
   ) {
     const { tenantId, id: userId, officeId } = user;
 
@@ -443,7 +443,7 @@ export class TransactionService {
 
   async transferBetweenAccountAndGl(
     dto: AccountGlTransferDto,
-    user: CoreReqUser,
+    user: ApiReqUser,
   ) {
     const { tenantId, id: userId, officeId } = user;
     const isAccountToGl = dto.direction === TransferDirection.AccountToGl;

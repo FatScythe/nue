@@ -1,6 +1,6 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 
-import type { CoreReqUser } from '@lib/common/src/types';
+import type { ApiReqUser } from '@lib/common/src/types';
 // ext-libs...
 import { plainToInstance } from 'class-transformer';
 import { and, desc, eq, inArray, isNull, like } from 'drizzle-orm';
@@ -77,7 +77,7 @@ export class AccountService {
     return this.accountRepo.dbClient;
   }
 
-  async createSavingsAccount(dto: CreateSavingsAccountDto, user: CoreReqUser) {
+  async createSavingsAccount(dto: CreateSavingsAccountDto, user: ApiReqUser) {
     const tenantId = user.tenantId!;
     const userId = user.id;
     const officeId = user.officeId;
@@ -299,7 +299,7 @@ export class AccountService {
   async activateAccount(
     accountId: string,
     dto: ActivateAccountDto,
-    user: CoreReqUser,
+    user: ApiReqUser,
   ) {
     const tenantId = user.tenantId!;
     const officeId = user.officeId;
@@ -365,7 +365,7 @@ export class AccountService {
   }: {
     accountId: string;
     dto: UpdateAccountDto;
-    user: CoreReqUser;
+    user: ApiReqUser;
   }) {
     const tenantId = user.tenantId!;
     const officeId = user.officeId;
@@ -410,7 +410,7 @@ export class AccountService {
     });
   }
 
-  async createLoanAccount(dto: CreateLoanAccountDto, user: CoreReqUser) {
+  async createLoanAccount(dto: CreateLoanAccountDto, user: ApiReqUser) {
     const tenantId = user.tenantId!;
     const officeId = user.officeId;
 
@@ -632,7 +632,7 @@ export class AccountService {
     });
   }
 
-  async getAccounts(query: GetAccountsQueryDto, user: CoreReqUser) {
+  async getAccounts(query: GetAccountsQueryDto, user: ApiReqUser) {
     const page = query.page || 1;
     const limit = query.limit || 10;
     const offset = (page - 1) * limit;
@@ -798,7 +798,7 @@ export class AccountService {
     });
   }
 
-  async getSingleAccount(accountId: string, user: CoreReqUser) {
+  async getSingleAccount(accountId: string, user: ApiReqUser) {
     const officeId = user.officeId;
 
     const account = await this.accountRepo.findOne({
@@ -866,7 +866,7 @@ export class AccountService {
   }: {
     accountId: string;
     dto: PlaceAccountRestrictionDto;
-    user: CoreReqUser;
+    user: ApiReqUser;
   }) {
     const { tenantId, officeId } = user;
 
@@ -911,7 +911,7 @@ export class AccountService {
     });
   }
 
-  async unblockDebitPosting(accountId: string, user: CoreReqUser) {
+  async unblockDebitPosting(accountId: string, user: ApiReqUser) {
     const { tenantId, officeId } = user;
 
     const account = await this.accountRepo.findOne({
@@ -962,7 +962,7 @@ export class AccountService {
   }: {
     accountId: string;
     dto: PlaceAccountRestrictionDto;
-    user: CoreReqUser;
+    user: ApiReqUser;
   }) {
     const { tenantId, officeId } = user;
 
@@ -1008,7 +1008,7 @@ export class AccountService {
     });
   }
 
-  async unblockCreditPosting(accountId: string, user: CoreReqUser) {
+  async unblockCreditPosting(accountId: string, user: ApiReqUser) {
     const { tenantId, officeId } = user;
 
     const account = await this.accountRepo.findOne({
