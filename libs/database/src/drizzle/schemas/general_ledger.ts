@@ -1,5 +1,7 @@
+import { sql } from 'drizzle-orm';
 import {
   AnyPgColumn,
+  bigint,
   boolean,
   index,
   integer,
@@ -49,7 +51,15 @@ export const GeneralLedgers = pgTable(
     name: text('name').notNull(),
     category: glCategoryEnum('category').$type<GlCategory>().notNull(),
     status: glStatusEnum('status').$type<GlStatus>().default(GlStatus.Active),
-    normalBalance: normalBalanceEnum('normal_balance').notNull(),
+    normalBalance: normalBalanceEnum('normal_balance')
+      .$type<GlNormalBalance>()
+      .notNull(),
+    credit: bigint('credit', { mode: 'bigint' })
+      .default(sql`0`)
+      .notNull(),
+    debit: bigint('debit', { mode: 'bigint' })
+      .default(sql`0`)
+      .notNull(),
 
     // self-referencing FK for account hierarchy (e.g., Sub-GL -> Parent GL)
     parentId: varchar('parent_id', { length: 36 }).references(

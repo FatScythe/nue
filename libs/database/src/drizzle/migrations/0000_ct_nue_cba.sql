@@ -154,6 +154,8 @@ CREATE TABLE "general_ledgers" (
 	"category" "gl_category" NOT NULL,
 	"status" "gl_status" DEFAULT 'active',
 	"normal_balance" "normal_balance" NOT NULL,
+	"credit" bigint DEFAULT 0 NOT NULL,
+	"debit" bigint DEFAULT 0 NOT NULL,
 	"parent_id" varchar(36),
 	"allow_direct_booking" boolean DEFAULT true NOT NULL,
 	"created_by" varchar(36) NOT NULL,

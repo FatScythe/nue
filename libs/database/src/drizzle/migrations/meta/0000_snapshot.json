@@ -1,5 +1,5 @@
 {
-  "id": "cf1a2bf3-eeb9-4a33-9c40-94de7d27be16",
+  "id": "c7ef5fa3-fa73-4a7a-8d04-c58621db55b2",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -1214,6 +1214,20 @@
           "typeSchema": "public",
           "primaryKey": false,
           "notNull": true
+        },
+        "credit": {
+          "name": "credit",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "0"
+        },
+        "debit": {
+          "name": "debit",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "0"
         },
         "parent_id": {
           "name": "parent_id",
