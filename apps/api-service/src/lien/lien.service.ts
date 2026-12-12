@@ -8,7 +8,6 @@ import { Accounts, LienRepository } from '@libs/database';
 import {
   ApiReqUser,
   Calculator,
-  CoreException,
   isDefined,
   LIEN_EXPIRATION_SWEEP_HOURS,
 } from '@libs/common';
@@ -46,38 +45,23 @@ export class LienService {
     return this.lienRepo.dbClient;
   }
 
-  private async resolveOfficeId(
-    requestedOfficeId: number | undefined,
-    user: ApiReqUser,
-  ) {
-    const tenantId = user.tenantId!;
-    const userId = user.id;
-    const userOfficeId = user.officeId ?? null;
-
-    if (!requestedOfficeId) {
-      return userOfficeId;
-    }
-
-    try {
-      await this.gOfficeService.assertUserCanManageOffices(
-        {
-          tenantId,
-          userId,
-          targetOfficeIds: [requestedOfficeId],
-        },
-        this.db,
-      );
-      return requestedOfficeId;
-    } catch (error) {
-      if (error instanceof CoreException) {
-        return userOfficeId;
-      }
-      throw error;
-    }
-  }
-
   async getAllLien(query: GetLiensQueryDto, user: ApiReqUser) {
-    const officeId = await this.resolveOfficeId(query.officeId, user);
+    const userId = user.id;
+    const userOfficeId = user.officeId;
+    const tenantId = user.tenantId!;
+
+    const requestedOfficeId = query.officeId ?? null;
+
+    const officeId = await this.gOfficeService.resolveOfficeId(
+      {
+        requestedOfficeId,
+        userId,
+        userOfficeId: userOfficeId,
+        tenantId,
+      },
+      this.db,
+      false,
+    );
 
     const { data, meta } = await this.gLienService.getAllLien(
       {

@@ -11,7 +11,7 @@ import {
   Users,
 } from '@libs/database';
 import * as schema from '@libs/database/drizzle/schemas';
-import { CoreException } from '@libs/common';
+import { CoreException, isDefined } from '@libs/common';
 
 export type TenantOfficeItem = typeof Offices.$inferSelect;
 
@@ -337,5 +337,107 @@ export class GOfficeService {
         httpStatus: HttpStatus.FORBIDDEN,
       });
     }
+  }
+
+  private async resolveHeadOfficeId(
+    dbClient: DbClient,
+    tenantId: number,
+  ): Promise<number> {
+    const db = dbClient as unknown as NodePgDatabase<typeof schema>;
+
+    const [headOffice] = await db
+      .select({ id: Offices.id })
+      .from(Offices)
+      .where(
+        and(
+          eq(Offices.tenantId, tenantId),
+          eq(Offices.isHeadOffice, true),
+          isNull(Offices.deletedAt),
+        ),
+      )
+      .limit(1);
+
+    if (!headOffice) {
+      this.throwError({
+        message: 'head office not configured for tenant',
+        code: 'HEAD_OFFICE_NOT_FOUND',
+        httpStatus: HttpStatus.BAD_REQUEST,
+        details: { tenantId },
+      });
+    }
+
+    return headOffice.id;
+  }
+
+  async resolveOfficeId(
+    payload: {
+      requestedOfficeId: number | null;
+      userOfficeId: number | null;
+      userId: string;
+      tenantId: number;
+    },
+    dbClient: DbClient,
+    defaultToHeadOffice = false,
+  ): Promise<number | null> {
+    const db = dbClient as unknown as NodePgDatabase<typeof schema>;
+    const {
+      requestedOfficeId = null,
+      userOfficeId = null,
+      userId,
+      tenantId,
+    } = payload;
+
+    const resolveFallback = async (): Promise<number | null> => {
+      if (isDefined<number>(userOfficeId)) {
+        return userOfficeId;
+      }
+
+      if (defaultToHeadOffice) {
+        return this.resolveHeadOfficeId(dbClient, tenantId);
+      }
+
+      return null;
+    };
+
+    if (!isDefined<number>(requestedOfficeId)) {
+      return resolveFallback();
+    }
+
+    // user is already scoped to this office, no need to re-check office ownership or manage permissions...
+    if (isDefined<number>(userOfficeId) && requestedOfficeId === userOfficeId) {
+      return requestedOfficeId;
+    }
+
+    const [office] = await db
+      .select({ id: Offices.id })
+      .from(Offices)
+      .where(
+        and(
+          eq(Offices.id, requestedOfficeId),
+          eq(Offices.tenantId, tenantId),
+          isNull(Offices.deletedAt),
+        ),
+      )
+      .limit(1);
+
+    if (!office) {
+      this.throwError({
+        message: 'invalid office identifier',
+        code: 'INVALID_OFFICE_ID',
+        httpStatus: HttpStatus.BAD_REQUEST,
+        details: { officeId: requestedOfficeId },
+      });
+    }
+
+    await this.assertUserCanManageOffices(
+      {
+        tenantId,
+        userId,
+        targetOfficeIds: [requestedOfficeId],
+      },
+      dbClient,
+    );
+
+    return office.id;
   }
 }

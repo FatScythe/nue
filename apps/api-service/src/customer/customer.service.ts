@@ -75,7 +75,6 @@ export class CustomerService {
     const dbClient = this.db;
     const tenantId = user.tenantId!;
     const userId = user.id;
-    const officeId = dto.officeId ?? user.officeId;
 
     let customerId: string | null = null;
     let savingsId: string | null = null;
@@ -89,8 +88,9 @@ export class CustomerService {
       const createdCustomer = await this.gCustomerService.createCustomerRecord(
         {
           tenantId,
-          officeId,
+          officeId: dto.officeId ?? null,
           userId,
+          userOfficeId: user.officeId,
           emailAddress: dto.emailAddress,
           phoneNumber: dto.phoneNumber,
           street: dto.street,
@@ -237,8 +237,9 @@ export class CustomerService {
             accountName: effectiveAccountName,
             openingBalanceMajor: dto.openingBalance || '0',
             openingCashGlId: cashGlId,
-            officeId,
+            officeId: createdCustomer.officeId,
             userId,
+            userOfficeId: user.officeId,
             tenantId,
             isProductChecked: true,
             product: savingsProduct,
@@ -276,7 +277,7 @@ export class CustomerService {
               transactionDate: moment(transactionDate).format(DATE_FORMAT),
             },
             {
-              officeId: Number(officeId ?? account.officeId),
+              officeId: Number(createdCustomer.officeId ?? account.officeId),
               tenantId: tenantId,
               userId,
               ...(accountProduct ? { accountProducts: [accountProduct] } : {}),

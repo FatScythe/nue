@@ -21,12 +21,14 @@ import { CoreException, isDefined } from '@libs/common';
 
 import { TIER_RANK } from '../kyc/kyc.service';
 import { GMiscService } from '../misc/misc.service';
+import { GOfficeService } from '../office/office.service';
 
 type CreateCustomerRecordInput = Omit<
   typeof Customers.$inferInsert,
   'id' | 'createdBy' | 'officeId'
 > & {
   userId: typeof Customers.$inferSelect.createdBy;
+  userOfficeId: number | null;
   officeId: typeof Customers.$inferSelect.officeId | null;
 };
 
@@ -94,7 +96,10 @@ export class GCustomerService {
     'rc_number',
   ]);
 
-  constructor(private readonly gMiscService: GMiscService) {}
+  constructor(
+    private readonly gOfficeService: GOfficeService,
+    private readonly gMiscService: GMiscService,
+  ) {}
 
   // centralize CoreException construction with fixed layer/module metadata...
   private throwError(data: {
@@ -134,10 +139,15 @@ export class GCustomerService {
       });
     }
 
-    const resolvedOfficeId = await this.gMiscService.resolveOfficeId(
+    const resolvedOfficeId = await this.gOfficeService.resolveOfficeId(
+      {
+        requestedOfficeId: data.officeId,
+        tenantId: data.tenantId,
+        userId: data.userId,
+        userOfficeId: data.userOfficeId,
+      },
       tx,
-      data.tenantId,
-      data.officeId,
+      true,
     );
 
     const now = data.createdAt || new Date();
@@ -149,7 +159,7 @@ export class GCustomerService {
         .values({
           id: uuidv7(),
           tenantId: data.tenantId,
-          officeId: resolvedOfficeId,
+          officeId: resolvedOfficeId!,
           createdBy: data.userId,
           emailAddress: normalizedEmail,
           phoneNumber: data.phoneNumber,

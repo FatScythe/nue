@@ -3,7 +3,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { and, eq, isNull, SQL } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
-import { DbClient, Offices } from '@libs/database';
+import { DbClient } from '@libs/database';
 import * as schema from '@libs/database/drizzle/schemas';
 import { CoreException, updateMetaData } from '@libs/common';
 
@@ -37,62 +37,6 @@ export class GMiscService {
       httpStatus: httpStatus ?? HttpStatus.BAD_REQUEST,
       details,
     });
-  }
-
-  async resolveOfficeId(
-    dbClient: DbClient,
-    tenantId: number,
-    officeId: number | null,
-  ): Promise<number> {
-    // verify explicit office belongs to tenant...
-    if (officeId !== null) {
-      const [office] = await dbClient
-        .select({ id: Offices.id })
-        .from(Offices)
-        .where(
-          and(
-            eq(Offices.id, officeId),
-            eq(Offices.tenantId, tenantId),
-            isNull(Offices.deletedAt),
-          ),
-        )
-        .limit(1);
-
-      if (!office) {
-        this.throwError({
-          message: 'invalid office identifier',
-          code: 'INVALID_OFFICE_ID',
-          httpStatus: HttpStatus.BAD_REQUEST,
-          details: { officeId },
-        });
-      }
-
-      return office.id;
-    }
-
-    // default to tenant head office...
-    const [headOffice] = await dbClient
-      .select({ id: Offices.id })
-      .from(Offices)
-      .where(
-        and(
-          eq(Offices.tenantId, tenantId),
-          eq(Offices.isHeadOffice, true),
-          isNull(Offices.deletedAt),
-        ),
-      )
-      .limit(1);
-
-    if (!headOffice) {
-      this.throwError({
-        message: 'head office not configured for tenant',
-        code: 'HEAD_OFFICE_NOT_FOUND',
-        httpStatus: HttpStatus.BAD_REQUEST,
-        details: { tenantId },
-      });
-    }
-
-    return headOffice.id;
   }
 
   async upsertLoopEntry(data: UpsertLoopEntryInput, tx: DbClient) {

@@ -30,12 +30,14 @@ import * as schema from '@libs/database/drizzle/schemas';
 import { Calculator, CoreException, isDefined } from '@libs/common';
 
 import { GMiscService } from '../misc/misc.service';
+import { GOfficeService } from '../office/office.service';
 
 @Injectable()
 export class GAccountService {
   constructor(
     private readonly calc: Calculator,
     private readonly gMiscService: GMiscService,
+    private readonly gOfficeService: GOfficeService,
   ) {}
 
   // centralize CoreException construction with fixed layer/module metadata...
@@ -873,6 +875,7 @@ export class GAccountService {
       accountName: string;
       officeId: number | null;
       userId: string;
+      userOfficeId: number | null;
       productId: string;
       productType: AccountProductType;
       status?: AccountStatus;
@@ -897,11 +900,25 @@ export class GAccountService {
   ) {
     const dbClient = db;
 
-    const resolvedOfficeId = await this.gMiscService.resolveOfficeId(
+    const resolvedOfficeId = await this.gOfficeService.resolveOfficeId(
+      {
+        tenantId: data.tenantId,
+        requestedOfficeId: data.officeId,
+        userId: data.userId,
+        userOfficeId: data.userOfficeId,
+      },
       dbClient,
-      data.tenantId,
-      data.officeId,
+      false,
     );
+
+    if (!isDefined<number>(resolvedOfficeId)) {
+      this.throwError({
+        message: 'invalid office identifier',
+        code: 'INVALID_OFFICE_ID',
+        httpStatus: HttpStatus.BAD_REQUEST,
+        details: { officeId: data.officeId },
+      });
+    }
 
     // generate the deterministic account number...
     const accountNumber = await this.generateAccountNumber(

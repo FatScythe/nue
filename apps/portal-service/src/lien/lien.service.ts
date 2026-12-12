@@ -6,7 +6,6 @@ import moment from 'moment';
 import { Accounts, LienRepository } from '@libs/database';
 import {
   Calculator,
-  CoreException,
   emptyPaginatedResponse,
   isDefined,
   LIEN_EXPIRATION_SWEEP_HOURS,
@@ -52,38 +51,24 @@ export class LienService {
     );
   }
 
-  private async resolveOfficeId(
-    requestedOfficeId: number | undefined,
-    user: PortalReqUser,
-  ) {
-    const tenantId = user.tenantId!;
-    const userId = user.sub;
-    const userOfficeId = user.officeId ?? null;
-
-    if (!requestedOfficeId) {
-      return userOfficeId;
-    }
-
-    try {
-      await this.gOfficeService.assertUserCanManageOffices(
-        {
-          tenantId,
-          userId,
-          targetOfficeIds: [requestedOfficeId],
-        },
-        this.db,
-      );
-      return requestedOfficeId;
-    } catch (error) {
-      if (error instanceof CoreException) {
-        return userOfficeId;
-      }
-      throw error;
-    }
-  }
-
   async getAllLien(query: GetLiensQueryDto, user: PortalReqUser) {
-    const officeId = await this.resolveOfficeId(query.officeId, user);
+    const userId = user.sub;
+    const userOfficeId = user.officeId;
+    const tenantId = user.tenantId!;
+
+    const requestedOfficeId = query.officeId ?? null;
+
+    const officeId = await this.gOfficeService.resolveOfficeId(
+      {
+        requestedOfficeId,
+        userId,
+        userOfficeId: userOfficeId,
+        tenantId,
+      },
+      this.db,
+      false,
+    );
+
     const page = Number(query?.page ?? '1');
     const limit = Number(query?.limit ?? '10');
 
