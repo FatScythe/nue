@@ -23,22 +23,22 @@ export class TransactionController {
   constructor(private readonly transactionService: TransactionService) {}
 
   @Get()
+  @Authorize(Resources.Transaction, 'view')
   @HttpCode(HttpStatus.OK)
-  @Authorize(Resources.Account, 'view')
   async getTransactions(
-    @GetUser() user: PortalReqUser,
     @Query() query: GetTransactionDto,
+    @GetUser() user: PortalReqUser,
   ) {
     return this.transactionService.getTransactions(query, user);
   }
 
   @Get(':accountId')
+  @Authorize(Resources.Transaction, 'view')
   @HttpCode(HttpStatus.OK)
-  @Authorize(Resources.Account, 'view')
-  async getAccountTransactions(
+  async getAccountTransaction(
     @Param('accountId', ParseUUID) accountId: string,
-    @GetUser() user: PortalReqUser,
     @Query() query: GetAccountTransactionDto,
+    @GetUser() user: PortalReqUser,
   ) {
     return this.transactionService.getAccountTransaction({
       accountId,
@@ -48,8 +48,8 @@ export class TransactionController {
   }
 
   @Post('account-to-account')
-  @HttpCode(HttpStatus.OK)
-  @Authorize(Resources.Account, 'create')
+  @Authorize(Resources.Transaction, 'create')
+  @HttpCode(HttpStatus.CREATED)
   async transferAccountToAccount(
     @GetUser() user: PortalReqUser,
     @Body() dto: AccountToAccountTransferDto,
@@ -58,8 +58,8 @@ export class TransactionController {
   }
 
   @Post('gl')
-  @HttpCode(HttpStatus.OK)
-  @Authorize(Resources.Account, 'create')
+  @HttpCode(HttpStatus.CREATED)
+  @Authorize(Resources.Transaction, 'create')
   async transferBetweenAccountAndGl(
     @GetUser() user: PortalReqUser,
     @Body() dto: AccountGlTransferDto,

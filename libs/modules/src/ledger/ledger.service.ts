@@ -652,11 +652,41 @@ export class GLedgerService {
     db: DbClient,
     redisService: RedisService,
   ) {
+    const idempotencyKey = `idem:transfer:${context.tenantId}:${payload.referenceNumber}`;
+    const lockTtlSeconds = 300; // 5mins...
+    let lockAcquired = false;
+
+    try {
+      const acquired = await redisService.setNX({
+        key: idempotencyKey,
+        value: { status: 'in_progress', result: null },
+        ttl: lockTtlSeconds,
+      });
+
+      if (!acquired) {
+        this.throwError({
+          message: 'duplicate transaction reference is already being processed',
+          code: 'DUPLICATE_TRANSACTION',
+          httpStatus: HttpStatus.CONFLICT,
+          details: { referenceNumber: payload.referenceNumber },
+        });
+      }
+
+      lockAcquired = true;
+    } catch (error) {
+      this.throwError({
+        message: 'unable to verify transaction idempotency at this moment',
+        code: 'IDEMPOTENCY_CHECK_FAILED',
+        httpStatus: HttpStatus.SERVICE_UNAVAILABLE,
+        details: { referenceNumber: payload.referenceNumber },
+      });
+    }
+
     try {
       const dbClient = db as unknown as NodePgDatabase<typeof schema>;
       const STATEMENT_TIMEOUT_MS = 5_000; // 5secs...
 
-      const prepared = this.validateAndPrepareTransfer(payload);
+      const prepared = this.validateAndTransformPayload(payload);
 
       const executeTransfer = async (tx: DbClient) => {
         const txClient = tx as unknown as DBTransaction;
@@ -1291,6 +1321,10 @@ export class GLedgerService {
 
       return await dbClient.transaction(async (tx) => executeTransfer(tx));
     } catch (error: unknown) {
+      if (lockAcquired) {
+        await redisService.delete?.(idempotencyKey).catch(() => undefined);
+      }
+
       if (error instanceof CoreException) {
         throw error;
       }
@@ -1315,7 +1349,7 @@ export class GLedgerService {
     }
   }
 
-  private validateAndPrepareTransfer(payload: TransferPayload) {
+  private validateAndTransformPayload(payload: TransferPayload) {
     type LegRef =
       | { kind: 'accountId'; value: string }
       | { kind: 'accountNumber'; value: string }
