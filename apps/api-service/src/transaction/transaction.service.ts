@@ -287,38 +287,17 @@ export class TransactionService {
     });
   }
 
-  // /**
-  //  * Executes a multi-leg double-entry general ledger and account transfer.
-  //  * Validates payload item limits, balanced debit/credit sums, account existence,
-  //  * direct GL booking permissions, and sufficient available balances with row-level locking.
-  //  * */
-  // async postMultiLegTransfer(
-  //   payload: TransferPayload,
-  //   context: {
-  //     userId: string;
-  //     officeId: number;
-  //     tenantId: number;
-  //     accountProducts?: (typeof AccountProducts.$inferSelect)[];
-  //     accountDetails?: Array<
-  //       typeof LoanDetails.$inferSelect | typeof SavingsDetails.$inferSelect
-  //     >;
-  //   },
-  //   opts?: { dbTrnx?: NodePgDatabase<typeof schema> },
-  // ) {
-  //   const response = await this.gLedgerService.postMultiLegTransfer(
-  //     payload,
-  //     context,
-  //     opts?.dbTrnx || this.db,
-  //     this.redisService,
-  //   );
-
-  //   return response;
-  // }
-
-  async transferAccountToAccount(
-    dto: AccountToAccountTransferDto,
-    user: ApiReqUser,
-  ) {
+  async transferAccountToAccount({
+    dto,
+    user,
+    requestPath,
+    idempotencyKey,
+  }: {
+    dto: AccountToAccountTransferDto;
+    user: ApiReqUser;
+    requestPath: string;
+    idempotencyKey?: string;
+  }) {
     const { tenantId, id: userId, officeId } = user;
 
     if (dto.senderAccountId === dto.receiverAccountId) {
@@ -428,6 +407,8 @@ export class TransactionService {
         {
           officeId: officeId ?? senderAcc.officeId,
           tenantId: senderAcc.tenantId,
+          requestPath,
+          idempotencyKey,
           userId,
         },
       );
@@ -441,10 +422,17 @@ export class TransactionService {
     };
   }
 
-  async transferBetweenAccountAndGl(
-    dto: AccountGlTransferDto,
-    user: ApiReqUser,
-  ) {
+  async transferBetweenAccountAndGl({
+    dto,
+    user,
+    requestPath,
+    idempotencyKey,
+  }: {
+    dto: AccountGlTransferDto;
+    user: ApiReqUser;
+    requestPath: string;
+    idempotencyKey?: string;
+  }) {
     const { tenantId, id: userId, officeId } = user;
     const isAccountToGl = dto.direction === TransferDirection.AccountToGl;
     const amountMajor = dto.amount;
@@ -557,6 +545,8 @@ export class TransactionService {
           officeId: officeId ?? account.officeId,
           tenantId: account.tenantId,
           userId,
+          requestPath,
+          idempotencyKey,
         },
       );
 

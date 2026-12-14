@@ -19,6 +19,7 @@ import {
   UpdateGlAccountDto,
 } from '@libs/common/dto';
 import { GLedgerService } from '@libs/modules';
+import { IdempotencyService } from '@libs/idempotency';
 
 import { ClientException } from '../common/exceptions';
 import { CreatePortalGlAccountDto } from './dto';
@@ -29,6 +30,7 @@ export class AccountingService {
     private readonly generalLedgerRepo: GeneralLedgerRepository,
     private readonly gLedgerService: GLedgerService,
     private readonly redisService: RedisService,
+    private readonly idempotencyService: IdempotencyService,
   ) {}
 
   private get db() {
@@ -251,6 +253,8 @@ export class AccountingService {
       userId: string;
       officeId: number;
       tenantId: number;
+      requestPath: string;
+      idempotencyKey?: string;
       accountProducts?: (typeof AccountProducts.$inferSelect)[];
       accountDetails?: Array<
         typeof LoanDetails.$inferSelect | typeof SavingsDetails.$inferSelect
@@ -263,6 +267,7 @@ export class AccountingService {
       context,
       dbTrnx || this.db,
       this.redisService,
+      this.idempotencyService,
     );
 
     return response;

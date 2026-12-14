@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common';
 
 import { Resources } from '@libs/database';
-import { ParseUUID, type PortalReqUser } from '@libs/common';
+import { ParseUUID, RequestPath, type PortalReqUser } from '@libs/common';
 import {
   AddLoopEntryDto,
   CreateLoanAccountDto,
@@ -17,6 +17,7 @@ import {
   GetAccountsQueryDto,
   UpdateAccountDto,
 } from '@libs/common/dto';
+import { IdempotencyKey } from '@libs/idempotency';
 
 import { Authorize } from '../auth/decorator';
 import { GetUser } from '../common/decorators';
@@ -31,8 +32,15 @@ export class AccountController {
   createSavingsAccount(
     @Body() dto: CreateSavingsAccountDto,
     @GetUser() user: PortalReqUser,
+    @RequestPath() requestPath: string,
+    @IdempotencyKey() idempotencyKey?: string,
   ) {
-    return this.accountService.createSavingsAccount(dto, user);
+    return this.accountService.createSavingsAccount({
+      dto,
+      user,
+      requestPath,
+      idempotencyKey,
+    });
   }
 
   @Post('loan')

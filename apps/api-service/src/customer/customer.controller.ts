@@ -13,13 +13,14 @@ import { ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
 
 import { Resources } from '@libs/database';
 // libs...
-import { ParseUUID, type ApiReqUser } from '@libs/common';
+import { ParseUUID, RequestPath, type ApiReqUser } from '@libs/common';
 import {
   ChangeCustomerTierDto,
   CreateCustomerDto,
   GetCustomersQueryDto,
   UpdateCustomerDto,
 } from '@libs/common/dto';
+import { IdempotencyKey } from '@libs/idempotency';
 
 import {
   ApiSuccessResponseData,
@@ -54,8 +55,15 @@ export class CustomerController {
   createCustomer(
     @Body() dto: CreateCustomerDto,
     @GetUser() user: ApiReqUser,
+    @RequestPath() requestPath: string,
+    @IdempotencyKey() idempotencyKey?: string,
   ): Promise<CreateCustomerRespDto> {
-    return this.customerService.createCustomer(dto, user);
+    return this.customerService.createCustomer({
+      dto,
+      user,
+      idempotencyKey,
+      requestPath,
+    });
   }
 
   @Permissions('customer:read')

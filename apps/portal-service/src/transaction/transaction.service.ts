@@ -287,10 +287,17 @@ export class TransactionService {
     };
   }
 
-  async transferAccountToAccount(
-    dto: AccountToAccountTransferDto,
-    user: PortalReqUser,
-  ) {
+  async transferAccountToAccount({
+    dto,
+    user,
+    requestPath,
+    idempotencyKey,
+  }: {
+    dto: AccountToAccountTransferDto;
+    user: PortalReqUser;
+    requestPath: string;
+    idempotencyKey?: string;
+  }) {
     const { tenantId, sub: userId, officeId } = user;
 
     if (dto.senderAccountId === dto.receiverAccountId) {
@@ -396,6 +403,8 @@ export class TransactionService {
         officeId: officeId ?? senderAcc.officeId,
         tenantId: senderAcc.tenantId,
         userId,
+        requestPath,
+        idempotencyKey,
       },
     );
 
@@ -404,10 +413,17 @@ export class TransactionService {
     };
   }
 
-  async transferBetweenAccountAndGl(
-    dto: AccountGlTransferDto,
-    user: PortalReqUser,
-  ) {
+  async transferBetweenAccountAndGl({
+    dto,
+    user,
+    requestPath,
+    idempotencyKey,
+  }: {
+    dto: AccountGlTransferDto;
+    user: PortalReqUser;
+    requestPath: string;
+    idempotencyKey?: string;
+  }) {
     const { tenantId, sub: userId, officeId } = user;
     const isAccountToGl = dto.direction === TransferDirection.AccountToGl;
     const amountMajor = dto.amount;
@@ -517,6 +533,8 @@ export class TransactionService {
         officeId: officeId ?? account.officeId,
         tenantId: account.tenantId,
         userId,
+        requestPath,
+        idempotencyKey,
       },
     );
 

@@ -1,5 +1,6 @@
 export * from './calculator';
 export * from './constant';
+export * from './decorator';
 export * from './exceptions';
 export * from './filters';
 export * from './interfaces';

@@ -10,8 +10,9 @@ import {
 } from '@nestjs/common';
 
 import { Resources } from '@libs/database';
-import { ParseUUID, type PortalReqUser } from '@libs/common';
+import { ParseUUID, RequestPath, type PortalReqUser } from '@libs/common';
 import { GetAccountTransactionDto, GetTransactionDto } from '@libs/common/dto';
+import { IdempotencyKey } from '@libs/idempotency';
 
 import { Authorize } from '../auth/decorator';
 import { GetUser } from '../common/decorators';
@@ -53,8 +54,15 @@ export class TransactionController {
   async transferAccountToAccount(
     @GetUser() user: PortalReqUser,
     @Body() dto: AccountToAccountTransferDto,
+    @RequestPath() requestPath: string,
+    @IdempotencyKey() idempotencyKey?: string,
   ) {
-    return this.transactionService.transferAccountToAccount(dto, user);
+    return this.transactionService.transferAccountToAccount({
+      dto,
+      user,
+      requestPath,
+      idempotencyKey,
+    });
   }
 
   @Post('gl')
@@ -63,7 +71,14 @@ export class TransactionController {
   async transferBetweenAccountAndGl(
     @GetUser() user: PortalReqUser,
     @Body() dto: AccountGlTransferDto,
+    @RequestPath() requestPath: string,
+    @IdempotencyKey() idempotencyKey?: string,
   ) {
-    return this.transactionService.transferBetweenAccountAndGl(dto, user);
+    return this.transactionService.transferBetweenAccountAndGl({
+      dto,
+      user,
+      requestPath,
+      idempotencyKey,
+    });
   }
 }

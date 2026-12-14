@@ -11,8 +11,9 @@ import {
 import { ApiOperation } from '@nestjs/swagger';
 
 //libs...
-import { ParseUUID, type ApiReqUser } from '@libs/common';
+import { ParseUUID, RequestPath, type ApiReqUser } from '@libs/common';
 import { GetAccountTransactionDto, GetTransactionDto } from '@libs/common/dto';
+import { IdempotencyKey } from '@libs/idempotency';
 
 import {
   ApiSuccessResponseData,
@@ -77,8 +78,15 @@ export class TransactionController {
   async transferAccountToAccount(
     @GetUser() user: ApiReqUser,
     @Body() dto: AccountToAccountTransferDto,
+    @RequestPath() requestPath: string,
+    @IdempotencyKey() idempotencyKey?: string,
   ) {
-    return this.transactionService.transferAccountToAccount(dto, user);
+    return this.transactionService.transferAccountToAccount({
+      dto,
+      user,
+      requestPath,
+      idempotencyKey,
+    });
   }
 
   @Post('gl')
@@ -95,7 +103,14 @@ export class TransactionController {
   async transferBetweenAccountAndGl(
     @GetUser() user: ApiReqUser,
     @Body() dto: AccountGlTransferDto,
+    @RequestPath() requestPath: string,
+    @IdempotencyKey() idempotencyKey?: string,
   ) {
-    return this.transactionService.transferBetweenAccountAndGl(dto, user);
+    return this.transactionService.transferBetweenAccountAndGl({
+      dto,
+      user,
+      requestPath,
+      idempotencyKey,
+    });
   }
 }

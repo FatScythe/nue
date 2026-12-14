@@ -1014,11 +1014,19 @@ export class LoanService {
   /**
   - disburse an approved loan and generate loan schedule records in DB
   */
-  async disburseLoan(
-    accountId: string,
-    dto: DisburseLoanDto,
-    user: ApiReqUser,
-  ) {
+  async disburseLoan({
+    accountId,
+    dto,
+    user,
+    requestPath,
+    idempotencyKey,
+  }: {
+    accountId: string;
+    dto: DisburseLoanDto;
+    user: ApiReqUser;
+    requestPath;
+    idempotencyKey?: string;
+  }) {
     const { tenantId, id: userId, officeId } = user;
     const { disbursementAccountId, repaymentAccountId, disbursementDate } = dto;
 
@@ -1338,6 +1346,8 @@ export class LoanService {
           officeId: accountData.officeId!,
           tenantId: accountData.tenantId!,
           userId,
+          requestPath,
+          idempotencyKey,
         },
         tx,
       );

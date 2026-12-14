@@ -77,7 +77,17 @@ export class AccountService {
     return this.accountRepo.dbClient;
   }
 
-  async createSavingsAccount(dto: CreateSavingsAccountDto, user: ApiReqUser) {
+  async createSavingsAccount({
+    dto,
+    user,
+    requestPath,
+    idempotencyKey,
+  }: {
+    dto: CreateSavingsAccountDto;
+    user: ApiReqUser;
+    requestPath: string;
+    idempotencyKey?: string;
+  }) {
     const tenantId = user.tenantId!;
     const userId = user.id;
     const officeId = user.officeId;
@@ -269,6 +279,8 @@ export class AccountService {
             officeId: customer.officeId,
             tenantId: tenantId,
             userId,
+            requestPath,
+            idempotencyKey,
             ...(accountProduct ? { accountProducts: [accountProduct] } : {}),
             ...(resolvedDetails.length > 0
               ? { accountDetails: resolvedDetails }

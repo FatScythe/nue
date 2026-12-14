@@ -68,10 +68,17 @@ export class CustomerService {
     return this.customerRepo.dbClient;
   }
 
-  async createCustomer(
-    dto: CreateCustomerDto,
-    user: ApiReqUser,
-  ): Promise<CreateCustomerRespDto> {
+  async createCustomer({
+    dto,
+    user,
+    requestPath,
+    idempotencyKey,
+  }: {
+    dto: CreateCustomerDto;
+    user: ApiReqUser;
+    requestPath: string;
+    idempotencyKey?: string;
+  }): Promise<CreateCustomerRespDto> {
     const dbClient = this.db;
     const tenantId = user.tenantId!;
     const userId = user.id;
@@ -280,6 +287,8 @@ export class CustomerService {
               officeId: Number(createdCustomer.officeId ?? account.officeId),
               tenantId: tenantId,
               userId,
+              requestPath,
+              idempotencyKey,
               ...(accountProduct ? { accountProducts: [accountProduct] } : {}),
               ...(resolvedDetails.length > 0
                 ? { accountDetails: resolvedDetails }

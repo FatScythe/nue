@@ -32,6 +32,7 @@ import {
   LoanWorkerEnum,
   ProcessLoanRepaymentDto,
 } from '@libs/background-process';
+import { IdempotencyService } from '@libs/idempotency';
 
 import { BaseWorkerHost } from '../abstracts/base.abstract';
 
@@ -50,6 +51,7 @@ export class LoanProcessor extends BaseWorkerHost {
     private readonly ledgerService: GLedgerService,
     private readonly gAccountService: GAccountService,
     private readonly redisService: RedisService,
+    private readonly idempotencyService: IdempotencyService,
   ) {
     super();
   }
@@ -498,6 +500,8 @@ export class LoanProcessor extends BaseWorkerHost {
             userId: accountDetail.createdBy,
             officeId: accountDetail.officeId,
             tenantId: effectiveLoanDetail.tenantId,
+            requestPath: 'WORKER LOAN_PROCESSOR /processLoanRepayment',
+            idempotencyKey: reference,
             accountProducts: [
               ...(loanProduct
                 ? [loanProduct as typeof AccountProducts.$inferSelect]
@@ -514,6 +518,7 @@ export class LoanProcessor extends BaseWorkerHost {
           },
           tx,
           this.redisService,
+          this.idempotencyService,
         );
 
         await tx.insert(Transactions).values({

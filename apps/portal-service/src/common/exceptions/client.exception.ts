@@ -19,3 +19,97 @@ export class ClientException extends HttpException {
     );
   }
 }
+
+export interface ThrowErrorOptions {
+  message: string;
+  code: string;
+  httpStatus?: HttpStatus;
+  details?: Record<string, unknown>;
+}
+
+export function throwClientError({
+  message,
+  code,
+  httpStatus = HttpStatus.BAD_REQUEST,
+  details,
+}: ThrowErrorOptions): never {
+  throw new ClientException(message, code, details, httpStatus);
+}
+
+export function throwBadRequest(
+  message: string,
+  code = 'BAD_REQUEST',
+  details?: Record<string, unknown>,
+): never {
+  return throwClientError({
+    message,
+    code,
+    httpStatus: HttpStatus.BAD_REQUEST,
+    details,
+  });
+}
+
+export function throwConflict(
+  message: string,
+  code = 'CONFLICT',
+  details?: Record<string, unknown>,
+): never {
+  return throwClientError({
+    message,
+    code,
+    httpStatus: HttpStatus.CONFLICT,
+    details,
+  });
+}
+
+export function throwForbidden(
+  message: string = 'Cannot access resource(s)',
+  code = 'FORBIDDEN',
+  details?: Record<string, unknown>,
+): never {
+  return throwClientError({
+    message,
+    code,
+    httpStatus: HttpStatus.FORBIDDEN,
+    details,
+  });
+}
+
+export function throwUnAuthorized(
+  message: string = 'Invalid Credentials',
+  code = 'UNAUTHORIZED',
+  details?: Record<string, unknown>,
+): never {
+  return throwClientError({
+    message,
+    code,
+    httpStatus: HttpStatus.UNAUTHORIZED,
+    details,
+  });
+}
+
+export function throwNotFound(
+  message: string = 'Cannot find resource',
+  code = 'NOT_FOUND',
+  details?: Record<string, unknown>,
+): never {
+  return throwClientError({
+    message,
+    code,
+    httpStatus: HttpStatus.NOT_FOUND,
+    details,
+  });
+}
+
+export function throwServiceUnavailable(
+  message: string = 'Request could not be processed, please try again later',
+  code = 'SERVICE_UNAVAILABLE',
+  details?: Record<string, unknown>,
+): never {
+  return throwClientError({
+    message,
+    code,
+    httpStatus: HttpStatus.SERVICE_UNAVAILABLE,
+    details,
+  });
+}

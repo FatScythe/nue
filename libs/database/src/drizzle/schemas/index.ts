@@ -3,6 +3,7 @@ export * from './account_product';
 export * from './business';
 export * from './customer';
 export * from './general_ledger';
+export * from './idempotency_key';
 export * from './journal_entry';
 export * from './journal_entry_line';
 export * from './kyc_tier';

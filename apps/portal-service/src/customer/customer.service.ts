@@ -60,7 +60,17 @@ export class CustomerService {
     );
   }
 
-  async createCustomer(dto: CreateCustomerDto, user: PortalReqUser) {
+  async createCustomer({
+    dto,
+    user,
+    requestPath,
+    idempotencyKey,
+  }: {
+    dto: CreateCustomerDto;
+    user: PortalReqUser;
+    requestPath: string;
+    idempotencyKey?: string;
+  }) {
     const dbClient = this.db;
     const tenantId = user.tenantId!;
     const userId = user.sub;
@@ -268,6 +278,8 @@ export class CustomerService {
               officeId: Number(account.officeId),
               tenantId: tenantId,
               userId,
+              requestPath,
+              idempotencyKey,
               ...(accountProduct ? { accountProducts: [accountProduct] } : {}),
               ...(resolvedDetails.length > 0
                 ? { accountDetails: resolvedDetails }

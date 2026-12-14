@@ -9,13 +9,14 @@ import {
 } from '@nestjs/common';
 
 import { Resources } from '@libs/database';
-import { ParseUUID, type PortalReqUser } from '@libs/common';
+import { ParseUUID, RequestPath, type PortalReqUser } from '@libs/common';
 import {
   AddCustomerLoopEntryDto,
   CreateCustomerDto,
   GetCustomersQueryDto,
   UpdateCustomerDto,
 } from '@libs/common/dto';
+import { IdempotencyKey } from '@libs/idempotency';
 
 import { Authorize } from '../auth/decorator';
 import { GetUser } from '../common/decorators';
@@ -39,8 +40,15 @@ export class CustomerController {
   createCustomer(
     @Body() dto: CreateCustomerDto,
     @GetUser() user: PortalReqUser,
+    @RequestPath() requestPath: string,
+    @IdempotencyKey() idempotencyKey?: string,
   ) {
-    return this.customerService.createCustomer(dto, user);
+    return this.customerService.createCustomer({
+      dto,
+      user,
+      requestPath,
+      idempotencyKey,
+    });
   }
 
   @Authorize(Resources.Customer, 'view')

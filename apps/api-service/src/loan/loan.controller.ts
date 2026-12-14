@@ -12,8 +12,9 @@ import { ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
 
 import { Resources } from '@libs/database';
 // libs...
-import { ParseUUID, type ApiReqUser } from '@libs/common';
+import { ParseUUID, RequestPath, type ApiReqUser } from '@libs/common';
 import { CreateLoanAccountDto } from '@libs/common/dto';
+import { IdempotencyKey } from '@libs/idempotency';
 
 import { CreateLoanAcctRespDto } from '../account/dto';
 import {
@@ -154,7 +155,15 @@ export class LoanController {
     @Param('id', ParseUUID) accountId: string,
     @Body() dto: DisburseLoanDto,
     @GetUser() user: ApiReqUser,
+    @RequestPath() requestPath: string,
+    @IdempotencyKey() idempotencyKey?: string,
   ) {
-    return this.loanService.disburseLoan(accountId, dto, user);
+    return this.loanService.disburseLoan({
+      accountId,
+      dto,
+      user,
+      requestPath,
+      idempotencyKey,
+    });
   }
 }

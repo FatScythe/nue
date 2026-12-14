@@ -12,12 +12,13 @@ import {
 import { ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
 
 import { Resources } from '@libs/database';
-import { ParseUUID, type ApiReqUser } from '@libs/common';
+import { ParseUUID, RequestPath, type ApiReqUser } from '@libs/common';
 import {
   CreateLoanAccountDto,
   CreateSavingsAccountDto,
   PlaceAccountRestrictionDto,
 } from '@libs/common/dto';
+import { IdempotencyKey } from '@libs/idempotency';
 
 import {
   ApiSuccessResponseData,
@@ -56,8 +57,15 @@ export class AccountController {
   createSavingsAccount(
     @Body() dto: CreateSavingsAccountDto,
     @GetUser() user: ApiReqUser,
+    @RequestPath() requestPath: string,
+    @IdempotencyKey() idempotencyKey?: string,
   ): Promise<CreateSavingsAcctRespDto> {
-    return this.accountService.createSavingsAccount(dto, user);
+    return this.accountService.createSavingsAccount({
+      dto,
+      user,
+      requestPath,
+      idempotencyKey,
+    });
   }
 
   @Permissions('account:create')

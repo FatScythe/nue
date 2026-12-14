@@ -50,6 +50,7 @@ import {
   TransactionPayload,
   TransferPayload,
 } from '@libs/common';
+import { IdempotencyService } from '@libs/idempotency';
 
 import { GAccountService } from '../account/account.service';
 import { GKycService } from '../kyc/kyc.service';
@@ -105,6 +106,14 @@ export interface GetGlTransactionsParams {
   limit?: number;
   status?: JournalEntryStatus;
   includeEntryLines?: boolean;
+}
+
+export interface PostLedgerResult {
+  journalId: string;
+  transactionId: string | null;
+  status: TransactionStatus;
+  reference: string;
+  postedAt: Date;
 }
 
 @Injectable()
@@ -648,22 +657,38 @@ export class GLedgerService {
       accountDetails?: Array<
         typeof LoanDetails.$inferSelect | typeof SavingsDetails.$inferSelect
       >;
+      requestPath: string;
+      idempotencyKey?: string;
     },
     db: DbClient,
     redisService: RedisService,
-  ) {
-    const idempotencyKey = `idem:transfer:${context.tenantId}:${payload.referenceNumber}`;
+    idempotencyService: IdempotencyService,
+  ): Promise<PostLedgerResult> {
     const lockTtlSeconds = 300; // 5mins...
+    const STATEMENT_TIMEOUT_MS = 5_000; // 5secs...
+    const lockIdentifier = context.idempotencyKey ?? payload.referenceNumber;
+    const lockKey = `idem:transfer:${context.tenantId}:${lockIdentifier}`;
+
     let lockAcquired = false;
+    let idempotencyKeyId: string | undefined;
 
     try {
-      const acquired = await redisService.setNX({
-        key: idempotencyKey,
-        value: { status: 'in_progress', result: null },
-        ttl: lockTtlSeconds,
-      });
+      try {
+        lockAcquired = await redisService.setNX({
+          key: lockKey,
+          value: { status: 'in_progress', result: null },
+          ttl: lockTtlSeconds,
+        });
+      } catch {
+        this.throwError({
+          message: 'unable to verify transaction idempotency at this moment',
+          code: 'IDEMPOTENCY_CHECK_FAILED',
+          httpStatus: HttpStatus.SERVICE_UNAVAILABLE,
+          details: { referenceNumber: payload.referenceNumber },
+        });
+      }
 
-      if (!acquired) {
+      if (!lockAcquired) {
         this.throwError({
           message: 'duplicate transaction reference is already being processed',
           code: 'DUPLICATE_TRANSACTION',
@@ -672,20 +697,25 @@ export class GLedgerService {
         });
       }
 
-      lockAcquired = true;
-    } catch (error) {
-      this.throwError({
-        message: 'unable to verify transaction idempotency at this moment',
-        code: 'IDEMPOTENCY_CHECK_FAILED',
-        httpStatus: HttpStatus.SERVICE_UNAVAILABLE,
-        details: { referenceNumber: payload.referenceNumber },
-      });
-    }
+      if (context.idempotencyKey) {
+        const requestHash = idempotencyService.computeRequestHash(payload);
+        const claim = await idempotencyService.claimOrReplay(
+          context.tenantId,
+          context.userId,
+          context.requestPath,
+          context.idempotencyKey,
+          requestHash,
+          db,
+        );
 
-    try {
+        if (claim.action === 'REPLAY') {
+          return claim.body as PostLedgerResult;
+        }
+
+        idempotencyKeyId = claim.idempotencyKeyId;
+      }
+
       const dbClient = db as unknown as NodePgDatabase<typeof schema>;
-      const STATEMENT_TIMEOUT_MS = 5_000; // 5secs...
-
       const prepared = this.validateAndTransformPayload(payload);
 
       const executeTransfer = async (tx: DbClient) => {
@@ -1305,13 +1335,24 @@ export class GLedgerService {
             })
             .returning();
 
-        return {
+        const result: PostLedgerResult = {
           journalId: journal.id,
           transactionId,
           status: TransactionStatus.Successful,
           reference: payload.referenceNumber,
           postedAt: transactionAt,
         };
+
+        if (idempotencyKeyId) {
+          await idempotencyService.markCompleted(
+            tx,
+            idempotencyKeyId,
+            201,
+            result,
+          );
+        }
+
+        return result;
       };
 
       // if `db` is already a transaction client (`inTransaction` or has `rollback`), run directly; otherwise wrap in `.transaction()`...
@@ -1322,10 +1363,27 @@ export class GLedgerService {
       return await dbClient.transaction(async (tx) => executeTransfer(tx));
     } catch (error: unknown) {
       if (lockAcquired) {
-        await redisService.delete?.(idempotencyKey).catch(() => undefined);
+        await redisService.delete?.(lockKey).catch(() => undefined);
       }
 
       if (error instanceof CoreException) {
+        if (
+          idempotencyKeyId &&
+          error.code !== 'IDEMPOTENCY_CONFLICT' &&
+          error.code !== 'IDEMPOTENCY_PAYLOAD_MISMATCH'
+        ) {
+          await idempotencyService.markFailed(
+            idempotencyKeyId,
+            error.httpStatus ?? 400,
+            {
+              code: error.code,
+              message: error.message,
+              details: error.details,
+            },
+            db,
+          );
+        }
+
         throw error;
       }
 
@@ -1340,11 +1398,30 @@ export class GLedgerService {
         };
       };
 
+      const errorCode = err?.code || err?.cause?.code || 'TRANSFER_FAILED';
+      const errorMessage = err?.message || 'unable to complete operation';
+      const errorHttpStatus =
+        err?.httpStatus || HttpStatus.INTERNAL_SERVER_ERROR;
+      const errorDetails = err?.details || err?.cause?.details || undefined;
+
+      if (idempotencyKeyId) {
+        await idempotencyService.markFailed(
+          idempotencyKeyId,
+          errorHttpStatus,
+          {
+            code: errorCode,
+            message: errorMessage,
+            details: errorDetails,
+          },
+          db,
+        );
+      }
+
       this.throwError({
-        code: err?.code || err?.cause?.code || 'TRANSFER_FAILED',
-        message: err?.message || 'unable to complete operation',
-        httpStatus: err?.httpStatus || HttpStatus.INTERNAL_SERVER_ERROR,
-        details: err?.details || err?.cause?.details || undefined,
+        code: errorCode,
+        message: errorMessage,
+        httpStatus: errorHttpStatus,
+        details: errorDetails,
       });
     }
   }
