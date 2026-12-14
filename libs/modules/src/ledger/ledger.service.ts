@@ -662,7 +662,7 @@ export class GLedgerService {
     },
     db: DbClient,
     redisService: RedisService,
-    idempotencyService: IdempotencyService,
+    idempotencyService: IdempotencyService | null,
   ): Promise<PostLedgerResult> {
     const lockTtlSeconds = 300; // 5mins...
     const STATEMENT_TIMEOUT_MS = 5_000; // 5secs...
@@ -697,7 +697,7 @@ export class GLedgerService {
         });
       }
 
-      if (context.idempotencyKey) {
+      if (context.idempotencyKey && idempotencyService) {
         const requestHash = idempotencyService.computeRequestHash(payload);
         const claim = await idempotencyService.claimOrReplay(
           context.tenantId,
@@ -1343,7 +1343,7 @@ export class GLedgerService {
           postedAt: transactionAt,
         };
 
-        if (idempotencyKeyId) {
+        if (idempotencyKeyId && idempotencyService) {
           await idempotencyService.markCompleted(
             tx,
             idempotencyKeyId,
@@ -1369,6 +1369,7 @@ export class GLedgerService {
       if (error instanceof CoreException) {
         if (
           idempotencyKeyId &&
+          idempotencyService &&
           error.code !== 'IDEMPOTENCY_CONFLICT' &&
           error.code !== 'IDEMPOTENCY_PAYLOAD_MISMATCH'
         ) {
@@ -1404,7 +1405,7 @@ export class GLedgerService {
         err?.httpStatus || HttpStatus.INTERNAL_SERVER_ERROR;
       const errorDetails = err?.details || err?.cause?.details || undefined;
 
-      if (idempotencyKeyId) {
+      if (idempotencyKeyId && idempotencyService) {
         await idempotencyService.markFailed(
           idempotencyKeyId,
           errorHttpStatus,

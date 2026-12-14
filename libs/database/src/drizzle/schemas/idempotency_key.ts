@@ -7,7 +7,6 @@ import {
   pgTable,
   timestamp,
   uniqueIndex,
-  uuid,
   varchar,
 } from 'drizzle-orm/pg-core';
 
@@ -23,13 +22,13 @@ export const idempotencyStatusEnum = pgEnum(
 export const IdempotencyKeys = pgTable(
   'idempotency_keys',
   {
-    id: uuid('id').defaultRandom().primaryKey(),
+    id: varchar('id', { length: 36 }).primaryKey(), // uuidv7()
     tenantId: integer('tenant_id')
       .notNull()
       .references(() => Businesses.id, { onDelete: 'restrict' }),
-    userId: uuid('user_id')
-      .notNull()
-      .references(() => Users.id, { onDelete: 'restrict' }),
+    userId: varchar('user_id', { length: 36 }).references(() => Users.id, {
+      onDelete: 'restrict',
+    }), // id of the user or api
     key: varchar('key', { length: 128 }).notNull(),
     requestPath: varchar('request_path', { length: 128 }).notNull(),
     requestHash: char('request_hash', { length: 64 }).notNull(),

@@ -5,6 +5,7 @@
   "main": "src/index.ts",
   "dependencies": {
     "@nestjs/common": "^12.6.3",
-    "drizzle-orm": "0.45.2"
+    "drizzle-orm": "0.45.2",
+    "uuidv7": "^1.2.1"
   }
 }

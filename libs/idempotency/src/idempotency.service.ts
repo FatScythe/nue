@@ -2,6 +2,7 @@ import { createHash } from 'crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
 
 import { and, eq, lt } from 'drizzle-orm';
+import { uuidv7 } from 'uuidv7';
 
 import {
   DbClient,
@@ -41,6 +42,7 @@ export class IdempotencyService {
       const [created] = await db
         .insert(IdempotencyKeys)
         .values({
+          id: uuidv7(),
           tenantId,
           userId,
           requestPath,

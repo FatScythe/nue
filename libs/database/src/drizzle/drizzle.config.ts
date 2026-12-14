@@ -22,8 +22,8 @@ const finalUrl = connectionString.endsWith('/')
 console.log('🚀 Connecting to:', finalUrl.replace(/:([^:@]+)@/, ':****@'));
 
 export default defineConfig({
-  schema: path.resolve(__dirname, './schemas/*.ts').replace(/\\/g, '/'),
-  out: path.resolve(__dirname, './migrations').replace(/\\/g, '/'),
+  schema: './src/drizzle/schemas/*.ts',
+  out: './src/drizzle/migrations',
   dialect: 'postgresql',
   dbCredentials: {
     url: finalUrl,

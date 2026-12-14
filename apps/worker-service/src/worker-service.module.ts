@@ -17,7 +17,6 @@ import {
   BULLMQ_LOAN_QUEUE,
 } from '@libs/background-process';
 import { EmailModule } from '@libs/email';
-import { IdempotencyModule } from '@libs/idempotency';
 
 import { WConfigModule } from './config/config.module';
 import {
@@ -37,7 +36,6 @@ import { WorkerService } from './worker-service.service';
     RedisModule,
     CalculatorModule,
     BackgroundProcessModule,
-    IdempotencyModule,
     EmailModule,
     GLedgerModule,
     GAccountModule,
