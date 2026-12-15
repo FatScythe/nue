@@ -7,8 +7,7 @@ import { plainToInstance } from 'class-transformer';
 import { RedisService } from '@libs/database';
 import { ApiReqUser, Environment } from '@libs/common';
 
-import { ApiErrorCode } from '../common/enums';
-import { ApiException } from '../common/exception';
+import { throwInternalServerError } from '../common/exception';
 import { configuration } from '../config';
 import { GetAccessRespDto } from './dto';
 
@@ -25,12 +24,7 @@ export class AuthService {
   async getAccessToken(user: ApiReqUser): Promise<GetAccessRespDto> {
     const userId = user.id;
 
-    if (!userId)
-      throw new ApiException(
-        ApiErrorCode.InternalServerError,
-        'GAT001: request could not be processed. try again later',
-        { error_code: 'GAT001' },
-      );
+    if (!userId) throwInternalServerError(undefined, { error_code: 'GAT001' });
 
     const expiresIn = isDev ? 24 * 60 * 60 : 5 * 60;
     const cacheKey = `accesstoken_${user.id}`;

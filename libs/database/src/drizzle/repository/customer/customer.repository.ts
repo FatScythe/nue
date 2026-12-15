@@ -10,6 +10,9 @@ import * as schema from '@libs/database/drizzle/schemas';
 import { Customers } from '@libs/database/drizzle/schemas';
 import { CoreException } from '@libs/common';
 
+import { throwCustomerPgError } from '../../pg.error';
+import { DbErrorPayload } from '../../types';
+
 @Injectable()
 export class CustomerRepository extends BaseRepository<typeof Customers> {
   constructor(
@@ -117,5 +120,9 @@ export class CustomerRepository extends BaseRepository<typeof Customers> {
       createdAt: now,
       updatedAt: now,
     };
+  }
+
+  protected throwDbError(error: unknown, payload?: DbErrorPayload): never {
+    return throwCustomerPgError(error, payload, { layer: 'REPOSITORY' });
   }
 }

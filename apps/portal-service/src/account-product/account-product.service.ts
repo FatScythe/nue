@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 
 import { and, eq, ilike, inArray, isNull } from 'drizzle-orm';
 
@@ -28,9 +28,11 @@ import {
 } from '@libs/common';
 import { GUserService } from '@libs/modules';
 
-import { ApiErrorCode } from '@app/api-service/src/common/enums';
-
-import { ClientException } from '../common/exceptions';
+import {
+  throwBadRequest,
+  throwConflict,
+  throwNotFound,
+} from '../common/exceptions';
 import {
   AccountOverrideItemDto,
   CreateLoanProductDto,
@@ -65,20 +67,6 @@ export class AccountProductService {
     return this.accountProductRepo.dbClient;
   }
 
-  private throwClientError(data: {
-    message: string;
-    code?: string;
-    details?: Record<string, unknown>;
-    httpStatus?: HttpStatus;
-  }): never {
-    throw new ClientException(
-      data.message,
-      data.code ?? 'APS',
-      data.details,
-      data.httpStatus ?? HttpStatus.BAD_REQUEST,
-    );
-  }
-
   private async resolveGlCodesToIds(
     codes: Array<string | null | undefined>,
     tenantId: number,
@@ -111,23 +99,22 @@ export class AccountProductService {
 
     for (const ledger of ledgers) {
       if (ledger.status !== GlStatus.Active)
-        this.throwClientError({
-          message: `GL account ${ledger.code} is not active`,
-          code: 'INACTIVE_GL_ACCOUNT',
-          details: { glCodes: ledger.code },
-        });
+        throwBadRequest(
+          `GL account ${ledger.code} is not active`,
+          'INACTIVE_GL_ACCOUNT',
+          { glCodes: ledger.code },
+        );
 
       codeToId.set(ledger.code, ledger.id);
     }
 
     const missing = normalizedCodes.filter((code) => !codeToId.has(code));
     if (missing.length > 0) {
-      this.throwClientError({
-        message: `GL account(s) not found for code(s): ${missing.join(', ')}`,
-        code: 'GL_ACCOUNT_NOT_FOUND',
-        httpStatus: HttpStatus.NOT_FOUND,
-        details: { missingGlCodes: missing },
-      });
+      throwNotFound(
+        `GL account(s) not found for code(s): ${missing.join(', ')}`,
+        'GL_ACCOUNT_NOT_FOUND',
+        { missingGlCodes: missing },
+      );
     }
 
     return codeToId;
@@ -161,12 +148,11 @@ export class AccountProductService {
     );
 
     if (existing) {
-      this.throwClientError({
-        message: `Account product with code "${dto.code}" already exists`,
-        code: 'CSP001',
-        httpStatus: HttpStatus.CONFLICT,
-        details: { code: dto.code },
-      });
+      throwConflict(
+        `Account product with code "${dto.code}" already exists`,
+        'CSP001',
+        { code: dto.code },
+      );
     }
 
     const glMap = await this.resolveGlCodesToIds(
@@ -238,12 +224,11 @@ export class AccountProductService {
       ),
     );
     if (existing) {
-      this.throwClientError({
-        message: `Account product with code "${dto.code}" already exists`,
-        code: 'CLP001',
-        httpStatus: HttpStatus.CONFLICT,
-        details: { code: dto.code },
-      });
+      throwConflict(
+        `Account product with code "${dto.code}" already exists`,
+        'CLP001',
+        { code: dto.code },
+      );
     }
 
     const glMap = await this.resolveGlCodesToIds(
@@ -321,12 +306,7 @@ export class AccountProductService {
     });
 
     if (!product) {
-      this.throwClientError({
-        message: `Account product ${id} not found`,
-        code: 'FPI001',
-        httpStatus: HttpStatus.NOT_FOUND,
-        details: { productId: id },
-      });
+      throwNotFound('Account product not found', 'FPI001', { productId: id });
     }
 
     const usersMap = await this.gUserService.getTenantUsers(
@@ -542,12 +522,7 @@ export class AccountProductService {
     });
 
     if (!existing) {
-      this.throwClientError({
-        message: `Account product ${id} not found`,
-        code: 'UPS001',
-        httpStatus: HttpStatus.NOT_FOUND,
-        details: { productId: id },
-      });
+      throwNotFound('Account product not found', 'UPS001', { productId: id });
     }
 
     await this.accountProductRepo.update(
@@ -575,12 +550,7 @@ export class AccountProductService {
     });
 
     if (!existing) {
-      this.throwClientError({
-        message: `Account product ${id} not found`,
-        code: 'DEP001',
-        httpStatus: HttpStatus.NOT_FOUND,
-        details: { productId: id },
-      });
+      throwNotFound('Account product not found', 'DEP001', { productId: id });
     }
 
     const accountUsingProduct = await this.db.query.Accounts.findFirst({
@@ -589,10 +559,9 @@ export class AccountProductService {
     });
 
     if (accountUsingProduct) {
-      this.throwClientError({
-        message: `Account using product configuration exists`,
-        code: 'DEP002',
-        details: { productId: id, accountId: accountUsingProduct.id },
+      throwBadRequest('Account using product configuration exists', 'DEP002', {
+        productId: id,
+        accountId: accountUsingProduct.id,
       });
     }
 
@@ -664,22 +633,22 @@ export class AccountProductService {
 
     for (const item of params.incoming) {
       if (this.protectedOverrideFields.has(item.field)) {
-        this.throwClientError({
-          message: `Field "${item.field}" cannot be overridden`,
-          code: 'RNO001',
-          details: { field: item.field },
-        });
+        throwBadRequest(
+          `Field "${item.field}" cannot be overridden`,
+          'RNO001',
+          { field: item.field },
+        );
       }
 
       if (!allowsWildcard && !allowedSet.has(item.field)) {
-        this.throwClientError({
-          message: `Field "${item.field}" is not permitted by product overridableFields`,
-          code: 'RNO002',
-          details: {
+        throwBadRequest(
+          `Field "${item.field}" is not permitted by product overridableFields`,
+          'RNO002',
+          {
             field: item.field,
             overridableFields: params.allowedFields ?? [],
           },
-        });
+        );
       }
 
       const resolvedValue =
@@ -745,20 +714,11 @@ export class AccountProductService {
       );
 
     if (!account) {
-      this.throwClientError({
-        message: `Account ${accountId} not found`,
-        code: ApiErrorCode.InvalidAccount,
-        httpStatus: HttpStatus.NOT_FOUND,
-        details: { accountId },
-      });
+      throwNotFound(`Account not found`);
     }
 
     if (!account.productId) {
-      this.throwClientError({
-        message: `Account ${accountId} has no product assigned`,
-        code: 'GAP001',
-        details: { accountId },
-      });
+      throwBadRequest('Account has no product assigned', 'GAP001');
     }
 
     const product = await this.accountProductRepo.findOne({
@@ -770,11 +730,9 @@ export class AccountProductService {
     });
 
     if (!product) {
-      this.throwClientError({
-        message: `Account product ${account.productId} not found`,
-        code: 'GACP002',
-        httpStatus: HttpStatus.NOT_FOUND,
-        details: { accountId, productId: account.productId },
+      throwNotFound('Account product not found', 'GACP002', {
+        accountId,
+        productId: account.productId,
       });
     }
 
@@ -799,11 +757,9 @@ export class AccountProductService {
     );
 
     if (account.type !== AccountProductType.Loan) {
-      this.throwClientError({
-        message: `Account ${accountId} is not a loan account`,
-        code: 'ULAV001',
-
-        details: { accountId, type: account.type },
+      throwBadRequest('Account is not a loan account', 'ULAV001', {
+        accountId,
+        type: account.type,
       });
     }
 
@@ -818,11 +774,8 @@ export class AccountProductService {
       );
 
     if (!loanDetail) {
-      this.throwClientError({
-        message: `Loan details not found for account ${accountId}`,
-        code: 'ULAV002',
-        httpStatus: HttpStatus.NOT_FOUND,
-        details: { accountId },
+      throwNotFound('Loan details not found for account', 'ULAV002', {
+        accountId,
       });
     }
 
@@ -836,7 +789,7 @@ export class AccountProductService {
       tenantId,
     });
 
-    const [updated] = await this.db
+    await this.db
       .update(LoanDetails)
       .set({ overrides: nextOverrides })
       .where(
@@ -868,10 +821,9 @@ export class AccountProductService {
     );
 
     if (account.type !== AccountProductType.Savings) {
-      this.throwClientError({
-        message: `Account ${accountId} is not a savings account`,
-        code: 'USAV001',
-        details: { accountId, type: account.type },
+      throwBadRequest('Account is not a savings account', 'USAV001', {
+        accountId,
+        type: account.type,
       });
     }
 
@@ -886,11 +838,8 @@ export class AccountProductService {
       );
 
     if (!savingsDetail) {
-      this.throwClientError({
-        message: `Savings details not found for account ${accountId}`,
-        code: 'USAV002',
-        httpStatus: HttpStatus.NOT_FOUND,
-        details: { accountId },
+      throwNotFound('Savings details not found for account', 'USAV002', {
+        accountId,
       });
     }
 

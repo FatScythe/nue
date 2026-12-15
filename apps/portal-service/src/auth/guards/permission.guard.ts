@@ -1,16 +1,12 @@
-import {
-  CanActivate,
-  ExecutionContext,
-  ForbiddenException,
-  Injectable,
-} from '@nestjs/common';
+import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 
 import { eq } from 'drizzle-orm';
 
 import { DEFAULT_PERMISSION, UserRepository, Users } from '@libs/database';
-import { Environment, PortalReqUser } from '@libs/common';
+import { Environment, isDefined, PortalReqUser } from '@libs/common';
 
+import { throwForbidden } from '../../common/exceptions';
 import { PERMISSION_CHECK_KEY, RequiredPermission } from '../decorator';
 
 @Injectable()
@@ -38,20 +34,18 @@ export class PermissionGuard implements CanActivate {
     const dbUser = await this.userRepo.findOneWithRole(eq(Users.id, user.sub));
 
     if (!dbUser)
-      throw new ForbiddenException(
-        'Invalid user, access to resource is forbidden',
-      );
+      throwForbidden('Invalid user, access to resource is forbidden');
 
     const userPermissions = dbUser?.role?.permissions;
 
     if (!userPermissions) {
-      throw new ForbiddenException('Access to resource is forbidden');
+      throwForbidden('Access to resource is forbidden');
     }
 
     // development check for missing keys in the permission object
     if (process.env.NODE_ENV === Environment.Development) {
-      if (typeof DEFAULT_PERMISSION?.[resource]?.[action] === 'undefined') {
-        throw new ForbiddenException(
+      if (!isDefined<boolean>(DEFAULT_PERMISSION?.[resource]?.[action])) {
+        throwForbidden(
           `Invalid authorization resource: ${resource}, does not have an action: ${action}`,
         );
       }
@@ -61,7 +55,7 @@ export class PermissionGuard implements CanActivate {
       userPermissions[authorization.resource]?.[authorization.action] === true;
 
     if (!hasPermission) {
-      throw new ForbiddenException(
+      throwForbidden(
         `Insufficient privilege: required ${authorization.action} on ${authorization.resource}`,
       );
     }

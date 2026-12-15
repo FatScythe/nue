@@ -606,7 +606,6 @@ export class GKycService {
 
   private isValidStepValue(
     value: unknown,
-
     inputType?: KycStepInputType,
   ): boolean {
     if (value === null || value === undefined) return false;

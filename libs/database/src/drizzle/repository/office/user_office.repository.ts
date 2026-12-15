@@ -5,13 +5,11 @@ import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { BaseRepository } from '@libs/database/drizzle/base.repository';
 import { DATABASE_CONNECTION } from '@libs/database/drizzle/drizzle.provider';
 import * as schema from '@libs/database/drizzle/schemas';
-import {
-  IDX_UO_UNIQUE_USER_OFFICES,
-  UserOffices,
-} from '@libs/database/drizzle/schemas';
+import { UserOffices } from '@libs/database/drizzle/schemas';
 import { CoreException } from '@libs/common';
 
-import { extractPgError, PgErrorCode } from '../../pg.error';
+import { throwUserOfficePgError } from '../../pg.error';
+import { DbErrorPayload } from '../../types';
 
 @Injectable()
 export class UserOfficeRepository extends BaseRepository<typeof UserOffices> {
@@ -87,31 +85,7 @@ export class UserOfficeRepository extends BaseRepository<typeof UserOffices> {
     };
   }
 
-  throwDbError(error: unknown, payload?: Record<string, any>): never {
-    if (error instanceof CoreException) {
-      throw error;
-    }
-
-    const { pgCode, pgConstraint } = extractPgError(error);
-
-    if (pgCode === PgErrorCode.UniqueViolation) {
-      if (pgConstraint === IDX_UO_UNIQUE_USER_OFFICES) {
-        throw this.buildError({
-          message: 'A user-office relationship already exists',
-          code: 'UNIQUE_USER_OFFICE',
-          details: { userId: payload?.userId, officeId: payload?.officeId },
-          httpStatus: HttpStatus.CONFLICT,
-        });
-      }
-
-      throw this.buildError({
-        message: 'Duplicate user office record',
-        code: 'DUPLICATE_USER_OFFICE',
-        httpStatus: HttpStatus.CONFLICT,
-        details: { pgConstraint, pgCode },
-      });
-    }
-
-    throw error;
+  protected throwDbError(error: unknown, payload?: DbErrorPayload): never {
+    return throwUserOfficePgError(error, payload, { layer: 'REPOSITORY' });
   }
 }

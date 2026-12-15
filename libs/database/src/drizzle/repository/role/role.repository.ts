@@ -7,8 +7,10 @@ import { BaseRepository } from '@libs/database/drizzle/base.repository';
 import { DATABASE_CONNECTION } from '@libs/database/drizzle/drizzle.provider';
 import * as schema from '@libs/database/drizzle/schemas';
 import { Roles } from '@libs/database/drizzle/schemas';
-import { DBTransaction } from '@libs/database/drizzle/types';
+import { DbErrorPayload, DBTransaction } from '@libs/database/drizzle/types';
 import { CoreException } from '@libs/common';
+
+import { throwRolePgError } from '../../pg.error';
 
 @Injectable()
 export class RoleRepository extends BaseRepository<typeof Roles> {
@@ -75,14 +77,22 @@ export class RoleRepository extends BaseRepository<typeof Roles> {
     data: Omit<typeof Roles.$inferInsert, 'id'>,
     tx?: DBTransaction,
   ) {
-    const transformedData = await this.transformAndValidate({
-      ...data,
-      id: '',
-    });
-    const result = await this.getClient(tx)
-      .insert(Roles)
-      .values(transformedData)
-      .returning();
-    return result[0];
+    try {
+      const transformedData = await this.transformAndValidate({
+        ...data,
+        id: '',
+      });
+      const result = await this.getClient(tx)
+        .insert(Roles)
+        .values(transformedData)
+        .returning();
+      return result[0];
+    } catch (error) {
+      this.throwDbError(error, data);
+    }
+  }
+
+  protected throwDbError(error: unknown, payload?: DbErrorPayload): never {
+    return throwRolePgError(error, payload, { layer: 'REPOSITORY' });
   }
 }

@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 
 import { and, eq, isNull } from 'drizzle-orm';
 
@@ -21,7 +21,7 @@ import {
 import { GLedgerService } from '@libs/modules';
 import { IdempotencyService } from '@libs/idempotency';
 
-import { ClientException } from '../common/exceptions';
+import { throwBadRequest, throwNotFound } from '../common/exceptions';
 import { CreatePortalGlAccountDto } from './dto';
 
 @Injectable()
@@ -35,20 +35,6 @@ export class AccountingService {
 
   private get db() {
     return this.generalLedgerRepo.dbClient;
-  }
-
-  private throwClientError(data: {
-    message: string;
-    code?: string;
-    details?: Record<string, unknown>;
-    httpStatus?: HttpStatus;
-  }): never {
-    throw new ClientException(
-      data.message,
-      data.code ?? 'ACCS',
-      data.details,
-      data.httpStatus ?? HttpStatus.BAD_REQUEST,
-    );
   }
 
   async createGlAccount(dto: CreatePortalGlAccountDto, user: PortalReqUser) {
@@ -69,17 +55,11 @@ export class AccountingService {
       });
 
       if (!parent) {
-        this.throwClientError({
-          message: 'Parent GL account not found',
-          code: 'CGA001',
-        });
+        throwBadRequest('Parent GL account not found', 'CGA001');
       }
 
       if (parent.parentId) {
-        this.throwClientError({
-          message: 'Parent GL account is a sub ledger',
-          code: 'CGA002',
-        });
+        throwBadRequest('Parent GL account is a sub ledger', 'CGA002');
       }
 
       parentGlId = parent.id;
@@ -202,18 +182,11 @@ export class AccountingService {
       });
 
       if (!parent) {
-        this.throwClientError({
-          message: 'Parent GL account not found',
-          code: 'UGL001',
-          httpStatus: HttpStatus.NOT_FOUND,
-        });
+        throwNotFound('Parent GL account not found', 'UGL001');
       }
 
       if (parent.parentId) {
-        this.throwClientError({
-          message: 'Parent GL account is a sub ledger',
-          code: 'UGL002',
-        });
+        throwBadRequest('Parent GL account is a sub ledger', 'UGL002');
       }
 
       resolvedParentId = parent.id;

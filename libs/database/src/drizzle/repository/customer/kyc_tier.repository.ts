@@ -9,6 +9,9 @@ import * as schema from '@libs/database/drizzle/schemas';
 import { KycTiers } from '@libs/database/drizzle/schemas';
 import { CoreException } from '@libs/common';
 
+import { throwKycTierPgError } from '../../pg.error';
+import { DbErrorPayload } from '../../types';
+
 @Injectable()
 export class KycTierRepository extends BaseRepository<typeof schema.KycTiers> {
   constructor(
@@ -135,5 +138,9 @@ export class KycTierRepository extends BaseRepository<typeof schema.KycTiers> {
       createdAt: now,
       updatedAt: now,
     };
+  }
+
+  protected throwDbError(error: unknown, payload?: DbErrorPayload): never {
+    return throwKycTierPgError(error, payload, { layer: 'REPOSITORY' });
   }
 }

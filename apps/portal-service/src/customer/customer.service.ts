@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 
 import { and, eq, ilike, isNull, or, SQL } from 'drizzle-orm';
 import moment from 'moment';
@@ -31,7 +31,11 @@ import {
 import { GAccountService, GCustomerService } from '@libs/modules';
 
 import { AccountingService } from '../accounting/accounting.service';
-import { ClientException } from '../common/exceptions';
+import {
+  throwBadRequest,
+  throwNotFound,
+  throwServiceUnavailable,
+} from '../common/exceptions';
 
 @Injectable()
 export class CustomerService {
@@ -44,20 +48,6 @@ export class CustomerService {
 
   private get db() {
     return this.customerRepo.dbClient;
-  }
-
-  private throwClientError(data: {
-    message: string;
-    code?: string;
-    details?: Record<string, unknown>;
-    httpStatus?: HttpStatus;
-  }): never {
-    throw new ClientException(
-      data.message,
-      data.code ?? 'CTS',
-      data.details,
-      data.httpStatus ?? HttpStatus.BAD_REQUEST,
-    );
   }
 
   async createCustomer({
@@ -144,20 +134,13 @@ export class CustomerService {
             .limit(1);
 
           if (!glAccount) {
-            this.throwClientError({
-              message: 'Invalid opening balance gl code',
-              code: 'CC001',
-              details: {
-                cashGlCode: dto.cashGlCode,
-              },
+            throwBadRequest('Invalid opening balance gl code', 'CC001', {
+              cashGlCode: dto.cashGlCode,
             });
           }
 
           if (glAccount.status !== GlStatus.Active) {
-            this.throwClientError({
-              message: 'Inactive opening balance gl',
-              code: 'CC002',
-            });
+            throwBadRequest('Inactive opening balance gl', 'CC002');
           }
 
           cashGlId = glAccount.id;
@@ -175,32 +158,25 @@ export class CustomerService {
           .limit(1);
 
         if (!savingsProduct) {
-          this.throwClientError({
-            message: 'Invalid account product id',
-            code: 'CC003',
-          });
+          throwBadRequest('Invalid account product id', 'CC003');
         }
 
         if (savingsProduct.type !== AccountProductType.Savings) {
-          this.throwClientError({
-            message: 'Selected product is not a savings account product',
-            code: 'CC004',
-          });
+          throwBadRequest(
+            'Selected product is not a savings account product',
+            'CC004',
+          );
         }
 
         if (savingsProduct.status !== AccountProductStatus.Active) {
-          this.throwClientError({
-            message: 'Selected savings product is not active',
-            code: 'CC005',
-          });
+          throwBadRequest('Selected savings product is not active', 'CC005');
         }
 
         if (!savingsProduct.controlGlAccountId) {
-          this.throwClientError({
-            message: 'Account product is missing a control GL account mapping',
-            code: 'CC006',
-            httpStatus: HttpStatus.INTERNAL_SERVER_ERROR,
-          });
+          throwServiceUnavailable(
+            'Account product is missing a control GL account mapping',
+            'CC006',
+          );
         }
 
         const effectiveAccountName =
@@ -294,11 +270,10 @@ export class CustomerService {
     });
 
     if (!customerId) {
-      this.throwClientError({
-        message: 'Unable to create customer, please try again later',
-        code: 'CC007',
-        httpStatus: HttpStatus.INTERNAL_SERVER_ERROR,
-      });
+      throwServiceUnavailable(
+        'Unable to create customer, please try again later',
+        'CC007',
+      );
     }
 
     return {
@@ -425,12 +400,7 @@ export class CustomerService {
       .limit(1);
 
     if (!customer) {
-      this.throwClientError({
-        message: `Customer ${customerId} not found`,
-        code: 'GSC001',
-        details: { customerId },
-        httpStatus: HttpStatus.NOT_FOUND,
-      });
+      throwNotFound('Customer not found', 'GSC001', { customerId });
     }
 
     return {
@@ -463,7 +433,7 @@ export class CustomerService {
     );
 
     return {
-      message: 'customer activated successfully',
+      message: 'Customer activated successfully',
     };
   }
 

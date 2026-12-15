@@ -75,9 +75,17 @@ export function throwForbidden(
   });
 }
 
+export function throwOfficeAccessDenied(
+  message: string = 'You do not have access to the requested office',
+  code = 'OFFICE_ACCESS_DENIED',
+  details?: Record<string, unknown>,
+): never {
+  return throwForbidden(message, code, details);
+}
+
 export function throwUnAuthorized(
-  message: string = 'Invalid Credentials',
   code = 'UNAUTHORIZED',
+  message: string = 'Invalid Credentials',
   details?: Record<string, unknown>,
 ): never {
   return throwClientError({

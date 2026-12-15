@@ -39,7 +39,11 @@ import {
 import { GAccountService } from '@libs/modules';
 
 import { AccountingService } from '../accounting/accounting.service';
-import { ClientException } from '../common/exceptions';
+import {
+  throwBadRequest,
+  throwOfficeAccessDenied,
+  throwServiceUnavailable,
+} from '../common/exceptions';
 
 @Injectable()
 export class AccountService {
@@ -54,20 +58,6 @@ export class AccountService {
 
   private get db() {
     return this.accountRepo.dbClient;
-  }
-
-  private throwClientError(data: {
-    message: string;
-    code?: string;
-    details?: Record<string, unknown>;
-    httpStatus?: HttpStatus;
-  }): never {
-    throw new ClientException(
-      data.message,
-      data.code ?? 'ATS',
-      data.details,
-      data.httpStatus ?? HttpStatus.BAD_REQUEST,
-    );
   }
 
   async createSavingsAccount({
@@ -105,15 +95,13 @@ export class AccountService {
       .limit(1);
 
     if (!customer) {
-      this.throwClientError({ message: 'Invalid customer', code: 'CSA001' });
+      throwBadRequest('Invalid customer', 'CSA001');
     }
 
     if (isDefined<number>(officeId) && customer.officeId !== officeId) {
-      this.throwClientError({
-        message: 'Customer does not belong to the specified office',
-        code: 'OFFICE_ACCESS_DENIED',
-        httpStatus: HttpStatus.FORBIDDEN,
-      });
+      throwOfficeAccessDenied(
+        'Customer does not belong to the specified office',
+      );
     }
 
     // fetch the account product...
@@ -129,31 +117,25 @@ export class AccountService {
       .limit(1);
 
     if (!accountProduct) {
-      this.throwClientError({
-        message: 'Invalid account product',
-        code: 'CSA002',
-      });
+      throwBadRequest('Invalid account product', 'CSA002');
     }
 
     if (accountProduct.type !== AccountProductType.Savings) {
-      this.throwClientError({
-        message: 'Selected product is not a savings account product',
-        code: 'CSA003',
-      });
+      throwBadRequest(
+        'Selected product is not a savings account product',
+        'CSA003',
+      );
     }
 
     if (accountProduct.status !== AccountProductStatus.Active) {
-      this.throwClientError({
-        message: 'Selected savings product is not active',
-        code: 'CSA004',
-      });
+      throwBadRequest('Selected savings product is not active', 'CSA004');
     }
 
     if (!accountProduct.controlGlAccountId) {
-      this.throwClientError({
-        message: 'Account product is missing a control GL account mapping',
-        code: 'CSA005',
-      });
+      throwBadRequest(
+        'Account product is missing a control GL account mapping',
+        'CSA005',
+      );
     }
 
     const openingBalanceMajor = dto.openingBalance ?? '0';
@@ -163,10 +145,7 @@ export class AccountService {
 
     if (hasOpeningBalance) {
       if (!dto.cashGlCode) {
-        this.throwClientError({
-          message: 'Please provide cash gl code',
-          code: 'CSA006',
-        });
+        throwBadRequest('Please provide cash gl code', 'CSA006');
       }
 
       const [cashGl] = await this.db
@@ -182,18 +161,14 @@ export class AccountService {
         .limit(1);
 
       if (!cashGl) {
-        this.throwClientError({
-          message:
-            'Default cash vault GL account not found for opening balance funding',
-          code: 'CSA007',
-        });
+        throwBadRequest(
+          'Default cash vault GL account not found for opening balance funding',
+          'CSA007',
+        );
       }
 
       if (cashGl.status !== GlStatus.Active) {
-        this.throwClientError({
-          message: 'Inactive default cash gl',
-          code: 'CSA008',
-        });
+        throwBadRequest('Inactive default cash gl', 'CSA008');
       }
 
       cashGlId = cashGl.id;
@@ -327,39 +302,34 @@ export class AccountService {
       .limit(1);
 
     if (!accountProduct) {
-      this.throwClientError({
-        message: 'Invalid account product',
-        code: 'CLA001',
-      });
+      throwBadRequest('Invalid account product', 'CLA001');
     }
 
     if (accountProduct.type !== AccountProductType.Loan) {
-      this.throwClientError({
-        message: 'Selected product is not a loan account product',
-        code: 'CLA002',
-      });
+      throwBadRequest(
+        'Selected product is not a loan account product',
+        'CLA002',
+      );
     }
 
     if (accountProduct.status !== AccountProductStatus.Active) {
-      this.throwClientError({
-        message: 'Invalid product status',
-        code: 'CLA003',
-        details: { status: accountProduct.status },
+      throwBadRequest('Invalid product status', 'CLA003', {
+        status: accountProduct.status,
       });
     }
 
     if (!accountProduct.controlGlAccountId) {
-      this.throwClientError({
-        message: 'Loan account product is missing a control GL account mapping',
-        code: 'CLA004',
-      });
+      throwBadRequest(
+        'Loan account product is missing a control GL account mapping',
+        'CLA004',
+      );
     }
 
     if (!accountProduct.incomeGlAccountId) {
-      this.throwClientError({
-        message: 'Loan account product is missing an income GL account mapping',
-        code: 'CLA005',
-      });
+      throwBadRequest(
+        'Loan account product is missing an income GL account mapping',
+        'CLA005',
+      );
     }
 
     // validate loan product limits and charge details in one unified step...
@@ -396,18 +366,13 @@ export class AccountService {
       .limit(1);
 
     if (!customer) {
-      this.throwClientError({
-        message: 'Invalid Customer',
-        code: 'CLA006',
-      });
+      throwBadRequest('Invalid Customer', 'CLA006');
     }
 
     if (isDefined<number>(officeId) && customer.officeId !== officeId) {
-      this.throwClientError({
-        message: 'Customer does not belong to the specified office',
-        code: 'OFFICE_ACCESS_DENIED',
-        httpStatus: HttpStatus.FORBIDDEN,
-      });
+      throwOfficeAccessDenied(
+        'Customer does not belong to the specified office',
+      );
     }
 
     if (dto.repaymentAccountId || dto.disbursementAccountId) {
@@ -428,11 +393,10 @@ export class AccountService {
       });
 
       if (linkedAccounts.length !== linkedAccountIds.length) {
-        this.throwClientError({
-          message:
-            'One or more linked accounts were not found or do not belong to this customer',
-          code: 'CLA007',
-        });
+        throwBadRequest(
+          'One or more linked accounts were not found or do not belong to this customer',
+          'CLA007',
+        );
       }
     }
 
@@ -518,11 +482,7 @@ export class AccountService {
     });
 
     if (!accountId || !accountNumber) {
-      this.throwClientError({
-        message: 'Failed to create loan account record',
-        code: 'CLA008',
-        httpStatus: HttpStatus.INTERNAL_SERVER_ERROR,
-      });
+      throwServiceUnavailable('Failed to create loan account record', 'CLA008');
     }
 
     return {

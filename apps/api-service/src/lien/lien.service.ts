@@ -20,8 +20,7 @@ import { GLienService, GOfficeService } from '@libs/modules';
 //libs...
 import { BackgroundProcess, LienWorkerEnum } from '@libs/background-process';
 
-import { ApiErrorCode } from '../common/enums';
-import { ApiException } from '../common/exception';
+import { throwNotFound, throwOfficeAccessDenied } from '../common/exception';
 import {
   LienItemRespDto,
   PaginatedLiensRespDto,
@@ -106,14 +105,12 @@ export class LienService {
       .limit(1);
 
     if (!account) {
-      throw new ApiException(ApiErrorCode.InvalidAccount, 'account not found');
+      throwNotFound('account not found');
     }
 
     if (isDefined<number>(officeId) && account.officeId !== officeId) {
-      throw new ApiException(
-        ApiErrorCode.AccessForbidden,
+      throwOfficeAccessDenied(
         'account does not belong to the specified office',
-        { error_code: 'OFFICE_ACCESS_DENIED' },
       );
     }
 

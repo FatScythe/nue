@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 
 import { isDefined } from 'class-validator';
 import { and, eq, isNull, ne } from 'drizzle-orm';
@@ -7,7 +7,12 @@ import { OfficeRepository, Offices, RedisService } from '@libs/database';
 import { calculatePaginationMeta, PortalReqUser } from '@libs/common';
 import { GOfficeService, TenantOfficeItem } from '@libs/modules';
 
-import { ClientException } from '../../common/exceptions';
+import {
+  throwBadRequest,
+  throwConflict,
+  throwNotFound,
+  throwServiceUnavailable,
+} from '../../common/exceptions';
 import {
   CreateOfficeDto,
   GetOfficesDto,
@@ -24,20 +29,6 @@ export class OfficeService {
     private readonly officeRepo: OfficeRepository,
     private readonly redisService: RedisService,
   ) {}
-
-  private throwClientError(data: {
-    message: string;
-    code?: string;
-    details?: Record<string, unknown>;
-    httpStatus?: HttpStatus;
-  }): never {
-    throw new ClientException(
-      data.message,
-      data.code ?? 'OFS',
-      data.details,
-      data.httpStatus ?? HttpStatus.BAD_REQUEST,
-    );
-  }
 
   private get db() {
     return this.officeRepo.dbClient;
@@ -131,12 +122,7 @@ export class OfficeService {
     );
 
     if (!office) {
-      this.throwClientError({
-        message: `Office ${officeId} not found`,
-        code: 'OFFICE_NOT_FOUND',
-        httpStatus: HttpStatus.NOT_FOUND,
-        details: { officeId },
-      });
+      throwNotFound(`Office not found`, 'OFFICE_NOT_FOUND', { officeId });
     }
 
     return this.toOfficeResponse(office);
@@ -163,11 +149,7 @@ export class OfficeService {
     });
 
     if (!createdOffice) {
-      this.throwClientError({
-        message: 'Unable to create office record',
-        code: 'COF001',
-        httpStatus: HttpStatus.INTERNAL_SERVER_ERROR,
-      });
+      throwServiceUnavailable('Unable to create office record', 'COF001');
     }
 
     if (dto.isHeadOffice) {
@@ -203,12 +185,7 @@ export class OfficeService {
     );
 
     if (!existing) {
-      this.throwClientError({
-        message: `Office ${officeId} not found`,
-        code: 'OFFICE_NOT_FOUND',
-        details: { officeId },
-        httpStatus: HttpStatus.NOT_FOUND,
-      });
+      throwNotFound('Office not found', 'OFFICE_NOT_FOUND', { officeId });
     }
 
     const nextCode = dto.code ? this.normalizeCode(dto.code) : existing.code;
@@ -223,12 +200,11 @@ export class OfficeService {
       );
 
       if (isDuplicatedCode) {
-        this.throwClientError({
-          message: `Office code ${nextCode} already exists for this tenant`,
-          code: 'UOF001',
-          details: { code: nextCode },
-          httpStatus: HttpStatus.CONFLICT,
-        });
+        throwConflict(
+          `Office code ${nextCode} already exists for this tenant`,
+          'UOF001',
+          { code: nextCode },
+        );
       }
     }
 
@@ -266,11 +242,8 @@ export class OfficeService {
     );
 
     if (!updatedOffice) {
-      this.throwClientError({
-        message: `Unable to complete action`,
-        code: 'UOF002',
-        details: { officeId },
-        httpStatus: HttpStatus.INTERNAL_SERVER_ERROR,
+      throwServiceUnavailable(`Unable to complete action`, 'UOF002', {
+        officeId,
       });
     }
 
@@ -299,20 +272,14 @@ export class OfficeService {
     );
 
     if (!existing) {
-      this.throwClientError({
-        message: `Office ${officeId} not found`,
-        code: 'OFFICE_NOT_FOUND',
-        details: { officeId },
-        httpStatus: HttpStatus.NOT_FOUND,
-      });
+      throwNotFound('Office  not found', 'OFFICE_NOT_FOUND', { officeId });
     }
 
     if (existing.isHeadOffice) {
-      this.throwClientError({
-        message: 'Cannot deactivate or delete the head office directly',
-        code: 'SDF001',
-        httpStatus: HttpStatus.BAD_REQUEST,
-      });
+      throwBadRequest(
+        'Cannot deactivate or delete the head office directly',
+        'SDF001',
+      );
     }
 
     const now = new Date();
@@ -346,12 +313,11 @@ export class OfficeService {
     const { previousHeadOfficeId, newHeadOfficeId } = dto;
 
     if (previousHeadOfficeId === newHeadOfficeId) {
-      this.throwClientError({
-        message: 'Previous head office and new head office must be different',
-        code: 'SHO001',
-        details: { previousHeadOfficeId, newHeadOfficeId },
-        httpStatus: HttpStatus.BAD_REQUEST,
-      });
+      throwBadRequest(
+        'Previous head office and new head office must be different',
+        'SHO001',
+        { previousHeadOfficeId, newHeadOfficeId },
+      );
     }
 
     const [previousHq, nextHq] = await Promise.all([
@@ -370,30 +336,23 @@ export class OfficeService {
     ]);
 
     if (!previousHq) {
-      this.throwClientError({
-        message: `Previous head office not found`,
-        code: 'SH0002',
-        details: { officeId: previousHeadOfficeId },
-        httpStatus: HttpStatus.NOT_FOUND,
+      throwNotFound(`Previous head office not found`, 'SH0002', {
+        officeId: previousHeadOfficeId,
       });
     }
 
     if (!nextHq) {
-      this.throwClientError({
-        message: `New head office not found`,
-        code: 'SHO003',
-        details: { officeId: newHeadOfficeId },
-        httpStatus: HttpStatus.NOT_FOUND,
+      throwNotFound(`New head office not found`, 'SHO003', {
+        officeId: newHeadOfficeId,
       });
     }
 
     if (!previousHq.isHeadOffice) {
-      this.throwClientError({
-        message: `Office ${previousHeadOfficeId} is not currently a head office`,
-        code: 'SHO004',
-        details: { previousHeadOfficeId },
-        httpStatus: HttpStatus.BAD_REQUEST,
-      });
+      throwBadRequest(
+        `Office ${previousHeadOfficeId} is not currently a head office`,
+        'SHO004',
+        { previousHeadOfficeId },
+      );
     }
 
     if (nextHq.isHeadOffice && nextHq.parentId == null) {

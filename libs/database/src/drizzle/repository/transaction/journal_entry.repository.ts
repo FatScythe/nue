@@ -8,8 +8,10 @@ import { BaseRepository } from '@libs/database/drizzle/base.repository';
 import { DATABASE_CONNECTION } from '@libs/database/drizzle/drizzle.provider';
 import * as schema from '@libs/database/drizzle/schemas';
 import { JournalEntries } from '@libs/database/drizzle/schemas';
-import { DBTransaction } from '@libs/database/drizzle/types';
+import { DbErrorPayload, DBTransaction } from '@libs/database/drizzle/types';
 import { CoreException } from '@libs/common';
+
+import { throwJournalEntryPgError } from '../../pg.error';
 
 @Injectable()
 export class JournalEntryRepository extends BaseRepository<
@@ -126,5 +128,11 @@ export class JournalEntryRepository extends BaseRepository<
           eq(JournalEntries.transactionId, transactionId),
         ),
       );
+  }
+
+  protected throwDbError(error: unknown, payload?: DbErrorPayload): never {
+    return throwJournalEntryPgError(error, payload, {
+      layer: 'REPOSITORY',
+    });
   }
 }

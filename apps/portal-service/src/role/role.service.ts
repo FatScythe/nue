@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 
 import { and, eq, isNull } from 'drizzle-orm';
 
@@ -19,7 +19,7 @@ import {
 import { calculatePaginationMeta, PortalReqUser } from '@libs/common';
 import { GRoleService, GUserService } from '@libs/modules';
 
-import { ClientException } from '../common/exceptions';
+import { throwBadRequest, throwNotFound } from '../common/exceptions';
 import { CreateRoleDto, GetAllRoles, UpdateRoleDto } from './dto';
 
 @Injectable()
@@ -31,20 +31,6 @@ export class RoleService {
     private readonly gRoleService: GRoleService,
     private readonly gUserService: GUserService,
   ) {}
-
-  private throwClientError(data: {
-    message: string;
-    code?: string;
-    details?: Record<string, unknown>;
-    httpStatus?: HttpStatus;
-  }): never {
-    throw new ClientException(
-      data.message,
-      data.code ?? 'RLS',
-      data.details,
-      data.httpStatus ?? HttpStatus.BAD_REQUEST,
-    );
-  }
 
   async createRole(dto: CreateRoleDto, user: PortalReqUser) {
     const tenantId = user.tenantId!;
@@ -61,10 +47,8 @@ export class RoleService {
     );
 
     if (roleExist) {
-      this.throwClientError({
-        message: `Role with name - ${name} already exist`,
-        code: 'CR001',
-        details: { name },
+      throwBadRequest(`Role with name - ${name} already exist`, 'CR001', {
+        name,
       });
     }
 
@@ -109,11 +93,7 @@ export class RoleService {
     });
 
     if (!role) {
-      this.throwClientError({
-        message: 'Role not found or access denied',
-        code: 'UPR001',
-        httpStatus: HttpStatus.NOT_FOUND,
-      });
+      throwNotFound('Role not found', 'UPR001');
     }
 
     if (name && name !== role.name) {
@@ -126,11 +106,11 @@ export class RoleService {
       );
 
       if (nameExists) {
-        this.throwClientError({
-          message: `Role "${name}" already exists in your organization`,
-          code: 'UPR002',
-          details: { name },
-        });
+        throwBadRequest(
+          `Role "${name}" already exists in your organization`,
+          'UPR002',
+          { name },
+        );
       }
     }
 
@@ -224,19 +204,12 @@ export class RoleService {
     });
 
     if (!role) {
-      this.throwClientError({
-        message: 'Role not found',
-        code: 'ARL001',
-        httpStatus: HttpStatus.NOT_FOUND,
-        details: { roleId },
-      });
+      throwNotFound('Role not found', 'ARL001', { roleId });
     }
 
     if (role.status === RoleStatus.Active) {
-      this.throwClientError({
-        message: 'Role is already active',
-        code: 'ARL002',
-        details: { roleStatus: role.status },
+      throwBadRequest('Role is already active', 'ARL002', {
+        roleStatus: role.status,
       });
     }
 
@@ -267,19 +240,12 @@ export class RoleService {
     });
 
     if (!role) {
-      this.throwClientError({
-        message: 'Role not found',
-        code: 'DRL001',
-        httpStatus: HttpStatus.NOT_FOUND,
-        details: { roleId },
-      });
+      throwNotFound('Role not found', 'DRL001', { roleId });
     }
 
     if (role.status === RoleStatus.Inactive) {
-      this.throwClientError({
-        message: 'Role is already inactive',
-        code: 'DRL002',
-        details: { roleStatus: role.status },
+      throwBadRequest('Role is already inactive', 'DRL002', {
+        roleStatus: role.status,
       });
     }
 
@@ -292,11 +258,11 @@ export class RoleService {
     );
 
     if (assignedUsersCount > 0) {
-      this.throwClientError({
-        message: `Cannot deactivate role because it is currently assigned to ${assignedUsersCount} active user(s)`,
-        code: 'DRL004',
-        details: { assignedUsersCount, roleId },
-      });
+      throwBadRequest(
+        `Cannot deactivate role because it is currently assigned to ${assignedUsersCount} active user(s)`,
+        'DRL004',
+        { assignedUsersCount, roleId },
+      );
     }
 
     const updatedRole = await this.roleRepo.update(eq(Roles.id, roleId), {
@@ -327,12 +293,7 @@ export class RoleService {
     });
 
     if (!existing) {
-      this.throwClientError({
-        message: `role ${id} not found`,
-        code: 'DER001',
-        details: { roleId: id },
-        httpStatus: HttpStatus.NOT_FOUND,
-      });
+      throwNotFound(`role ${id} not found`, 'DER001', { roleId: id });
     }
 
     const deletedName = existing.name.startsWith(`DEL_${id}_`)

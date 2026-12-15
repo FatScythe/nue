@@ -8,11 +8,10 @@ import {
   Accounts,
   AccountStatus,
   DbClient,
-  extractPgError,
-  IDX_UNIQUE_TENANT_REFERENCE,
   Liens,
   LienStatus,
-  PgErrorCode,
+  throwAccountPgError,
+  throwLienPgError,
 } from '@libs/database';
 import {
   calculatePaginationMeta,
@@ -93,64 +92,6 @@ export class GLienService {
       ...rest,
       amount: this.calc.toMajorStr(amount, this.DP),
     };
-  }
-
-  private handleLienDbError(
-    error: unknown,
-    context: Record<string, unknown>,
-  ): never {
-    if (error instanceof CoreException) {
-      throw error;
-    }
-
-    const { pgCode, pgConstraint, pgDetail } = extractPgError(error);
-
-    if (pgCode === PgErrorCode.UniqueViolation) {
-      if (
-        pgConstraint === IDX_UNIQUE_TENANT_REFERENCE ||
-        pgConstraint?.includes('reference') ||
-        pgDetail?.includes('reference')
-      ) {
-        this.throwError({
-          code: 'LIEN_DUPLICATE_REFERENCE',
-          message: 'reference is already used',
-          httpStatus: HttpStatus.CONFLICT,
-          details: { pgCode, pgConstraint, pgDetail, ...context },
-        });
-      }
-
-      this.throwError({
-        code: 'LIEN_DUPLICATE_RECORD',
-        message: 'duplicate lien record violates unique constraint',
-        httpStatus: HttpStatus.CONFLICT,
-        details: { pgCode, pgConstraint, pgDetail, ...context },
-      });
-    }
-
-    if (pgCode === PgErrorCode.ForeignKeyViolation) {
-      this.throwError({
-        code: 'LIEN_INVALID_REFERENCE',
-        message: 'referenced account, tenant, or user does not exist',
-        httpStatus: HttpStatus.BAD_REQUEST,
-        details: { pgCode, pgConstraint, pgDetail, ...context },
-      });
-    }
-
-    if (pgCode === PgErrorCode.NotNullViolation) {
-      this.throwError({
-        code: 'LIEN_MISSING_REQUIRED_FIELD',
-        message: 'missing required lien field',
-        httpStatus: HttpStatus.BAD_REQUEST,
-        details: { pgCode, pgConstraint, pgDetail, ...context },
-      });
-    }
-
-    this.throwError({
-      code: 'LIEN_PERSISTENCE_ERROR',
-      message: 'failed to persist lien changes',
-      httpStatus: HttpStatus.INTERNAL_SERVER_ERROR,
-      details: { pgCode, pgConstraint, pgDetail, ...context },
-    });
   }
 
   async getAllLien(params: GetAllLienParams, dbClient: DbClient) {
@@ -347,97 +288,103 @@ export class GLienService {
       });
     }
 
-    try {
-      return await dbClient.transaction(async (tx) => {
-        const [account] = await tx
-          .select()
-          .from(Accounts)
-          .where(
-            and(
-              eq(Accounts.id, accountId),
-              eq(Accounts.tenantId, tenantId),
-              isNull(Accounts.deletedAt),
-            ),
-          )
-          .for('update');
+    return await dbClient.transaction(async (tx) => {
+      const [account] = await tx
+        .select()
+        .from(Accounts)
+        .where(
+          and(
+            eq(Accounts.id, accountId),
+            eq(Accounts.tenantId, tenantId),
+            isNull(Accounts.deletedAt),
+          ),
+        )
+        .for('update');
 
-        if (!account) {
-          this.throwError({
-            code: 'LIEN_ACCOUNT_NOT_FOUND',
-            message: 'account not found',
-            httpStatus: HttpStatus.NOT_FOUND,
-            details: { accountId, tenantId },
-          });
-        }
+      if (!account) {
+        this.throwError({
+          code: 'LIEN_ACCOUNT_NOT_FOUND',
+          message: 'account not found',
+          httpStatus: HttpStatus.NOT_FOUND,
+          details: { accountId, tenantId },
+        });
+      }
 
-        if (account.status !== AccountStatus.Active) {
-          this.throwError({
-            code: 'LIEN_ACCOUNT_INACTIVE',
-            message: 'account is not active',
-            httpStatus: HttpStatus.BAD_REQUEST,
-            details: { accountId, status: account.status },
-          });
-        }
+      if (account.status !== AccountStatus.Active) {
+        this.throwError({
+          code: 'LIEN_ACCOUNT_INACTIVE',
+          message: 'account is not active',
+          httpStatus: HttpStatus.BAD_REQUEST,
+          details: { accountId, status: account.status },
+        });
+      }
 
-        if (isDefined<number>(officeId) && account.officeId !== officeId) {
-          this.throwError({
-            code: 'OFFICE_ACCESS_DENIED',
-            message: 'account does not belong to the specified office',
-            httpStatus: HttpStatus.FORBIDDEN,
-            details: { accountId, accountOfficeId: account.officeId, officeId },
-          });
-        }
+      if (isDefined<number>(officeId) && account.officeId !== officeId) {
+        this.throwError({
+          code: 'OFFICE_ACCESS_DENIED',
+          message: 'account does not belong to the specified office',
+          httpStatus: HttpStatus.FORBIDDEN,
+          details: { accountId, accountOfficeId: account.officeId, officeId },
+        });
+      }
 
-        const lienAmountMinor = this.calc.toMinor(amountMajor);
+      const lienAmountMinor = this.calc.toMinor(amountMajor);
 
-        const availableBalance =
-          await this.gAccountService.resolveAvailableBalance({
-            account,
-            tx,
-          });
+      const availableBalance =
+        await this.gAccountService.resolveAvailableBalance({
+          account,
+          tx,
+        });
 
-        if (this.calc.isLessThan(availableBalance, lienAmountMinor)) {
-          this.throwError({
-            code: 'LIEN_INSUFFICIENT_FUNDS',
-            message: 'insufficient available balance to place lien',
-            httpStatus: HttpStatus.BAD_REQUEST,
-            details: {
-              accountId,
-              availableBalance: this.calc.toMajorStr(availableBalance, this.DP),
-              lienAmount: amountMajor,
-            },
-          });
-        }
+      if (this.calc.isLessThan(availableBalance, lienAmountMinor)) {
+        this.throwError({
+          code: 'LIEN_INSUFFICIENT_FUNDS',
+          message: 'insufficient available balance to place lien',
+          httpStatus: HttpStatus.BAD_REQUEST,
+          details: {
+            accountId,
+            availableBalance: this.calc.toMajorStr(availableBalance, this.DP),
+            lienAmount: amountMajor,
+          },
+        });
+      }
 
-        const newLienAmount = this.calc.add(
-          account.lienAmount,
-          lienAmountMinor,
-        );
+      const newLienAmount = this.calc.add(account.lienAmount, lienAmountMinor);
 
+      const accountUpdatePayload = {
+        lienAmount: BigInt(newLienAmount),
+        updatedAt: new Date(),
+      };
+
+      try {
         await tx
           .update(Accounts)
-          .set({
-            lienAmount: BigInt(newLienAmount),
-            updatedAt: new Date(),
-          })
+          .set(accountUpdatePayload)
           .where(
             and(eq(Accounts.id, account.id), eq(Accounts.tenantId, tenantId)),
           );
+      } catch (error) {
+        return throwAccountPgError(error, accountUpdatePayload, {
+          layer: 'LIB',
+        });
+      }
 
+      const lienInsertPayload = {
+        id: uuidv7(),
+        tenantId,
+        accountId: account.id,
+        amount: BigInt(lienAmountMinor),
+        reason: reason ?? null,
+        reference: reference.trim(),
+        status: LienStatus.Active,
+        expiresAt: expiresAt ? new Date(expiresAt) : null,
+        createdBy: userId,
+        approvedBy: approvedBy ?? userId,
+      };
+      try {
         const [createdLien] = await tx
           .insert(Liens)
-          .values({
-            id: uuidv7(),
-            tenantId,
-            accountId: account.id,
-            amount: BigInt(lienAmountMinor),
-            reason: reason ?? null,
-            reference: reference.trim(),
-            status: LienStatus.Active,
-            expiresAt: expiresAt ? new Date(expiresAt) : null,
-            createdBy: userId,
-            approvedBy: approvedBy ?? userId,
-          })
+          .values(lienInsertPayload)
           .returning();
 
         if (!createdLien) {
@@ -450,121 +397,126 @@ export class GLienService {
         }
 
         return createdLien;
-      });
-    } catch (error) {
-      this.handleLienDbError(error, { accountId, reference, tenantId });
-    }
+      } catch (error) {
+        return throwLienPgError(error, lienInsertPayload, { layer: 'LIB' });
+      }
+    });
   }
 
   async releaseLien(params: ReleaseLienParams, dbClient: DbClient) {
     const { lienId, tenantId, userId, officeId } = params;
     const transactionAt = new Date();
 
-    try {
-      return await dbClient.transaction(async (tx) => {
-        const [lien] = await tx
-          .select()
-          .from(Liens)
-          .where(
-            and(
-              eq(Liens.id, lienId),
-              eq(Liens.tenantId, tenantId),
-              isNull(Liens.deletedAt),
+    return await dbClient.transaction(async (tx) => {
+      const [lien] = await tx
+        .select()
+        .from(Liens)
+        .where(
+          and(
+            eq(Liens.id, lienId),
+            eq(Liens.tenantId, tenantId),
+            isNull(Liens.deletedAt),
+          ),
+        )
+        .for('update');
+
+      if (!lien) {
+        this.throwError({
+          code: 'LIEN_NOT_FOUND',
+          message: 'lien record not found',
+          httpStatus: HttpStatus.NOT_FOUND,
+          details: { lienId, tenantId },
+        });
+      }
+
+      if (lien.status !== LienStatus.Active) {
+        this.throwError({
+          code: 'LIEN_NOT_ACTIVE',
+          message: 'lien is no longer active',
+          httpStatus: HttpStatus.BAD_REQUEST,
+          details: { lienId, status: lien.status },
+        });
+      }
+
+      const isExpired =
+        lien.expiresAt && moment(lien.expiresAt).isBefore(transactionAt);
+      const targetStatus = isExpired ? LienStatus.Voided : LienStatus.Released;
+
+      const [account] = await tx
+        .select()
+        .from(Accounts)
+        .where(
+          and(eq(Accounts.id, lien.accountId), eq(Accounts.tenantId, tenantId)),
+        )
+        .for('update');
+
+      if (!account) {
+        this.throwError({
+          code: 'LIEN_ACCOUNT_NOT_FOUND',
+          message: 'associated account not found',
+          httpStatus: HttpStatus.NOT_FOUND,
+          details: { lienId, accountId: lien.accountId },
+        });
+      }
+
+      if (isDefined<number>(officeId) && account.officeId !== officeId) {
+        this.throwError({
+          code: 'OFFICE_ACCESS_DENIED',
+          message: 'account does not belong to the specified office',
+          httpStatus: HttpStatus.FORBIDDEN,
+          details: { lienId, accountOfficeId: account.officeId, officeId },
+        });
+      }
+
+      const restoredLienAmountMinor = this.calc.subtract(
+        account.lienAmount,
+        lien.amount,
+      );
+
+      if (this.calc.isLessThan(restoredLienAmountMinor, '0')) {
+        this.throwError({
+          code: 'LIEN_BALANCE_MISMATCH',
+          message: 'releasing lien would cause balance mismatch',
+          httpStatus: HttpStatus.INTERNAL_SERVER_ERROR,
+          details: {
+            lienId,
+            accountId: account.id,
+            restoredLienAmount: this.calc.toMajorStr(
+              restoredLienAmountMinor,
+              this.DP,
             ),
-          )
-          .for('update');
+          },
+        });
+      }
 
-        if (!lien) {
-          this.throwError({
-            code: 'LIEN_NOT_FOUND',
-            message: 'lien record not found',
-            httpStatus: HttpStatus.NOT_FOUND,
-            details: { lienId, tenantId },
-          });
-        }
+      const accountUpdatePayload = {
+        lienAmount: BigInt(restoredLienAmountMinor),
+        updatedAt: transactionAt,
+      };
 
-        if (lien.status !== LienStatus.Active) {
-          this.throwError({
-            code: 'LIEN_NOT_ACTIVE',
-            message: 'lien is no longer active',
-            httpStatus: HttpStatus.BAD_REQUEST,
-            details: { lienId, status: lien.status },
-          });
-        }
-
-        const isExpired =
-          lien.expiresAt && moment(lien.expiresAt).isBefore(transactionAt);
-        const targetStatus = isExpired
-          ? LienStatus.Voided
-          : LienStatus.Released;
-
-        const [account] = await tx
-          .select()
-          .from(Accounts)
-          .where(
-            and(
-              eq(Accounts.id, lien.accountId),
-              eq(Accounts.tenantId, tenantId),
-            ),
-          )
-          .for('update');
-
-        if (!account) {
-          this.throwError({
-            code: 'LIEN_ACCOUNT_NOT_FOUND',
-            message: 'associated account not found',
-            httpStatus: HttpStatus.NOT_FOUND,
-            details: { lienId, accountId: lien.accountId },
-          });
-        }
-
-        if (isDefined<number>(officeId) && account.officeId !== officeId) {
-          this.throwError({
-            code: 'OFFICE_ACCESS_DENIED',
-            message: 'account does not belong to the specified office',
-            httpStatus: HttpStatus.FORBIDDEN,
-            details: { lienId, accountOfficeId: account.officeId, officeId },
-          });
-        }
-
-        const restoredLienAmountMinor = this.calc.subtract(
-          account.lienAmount,
-          lien.amount,
-        );
-
-        if (this.calc.isLessThan(restoredLienAmountMinor, '0')) {
-          this.throwError({
-            code: 'LIEN_BALANCE_MISMATCH',
-            message: 'releasing lien would cause balance mismatch',
-            httpStatus: HttpStatus.INTERNAL_SERVER_ERROR,
-            details: {
-              lienId,
-              accountId: account.id,
-              restoredLienAmount: this.calc.toMajorStr(
-                restoredLienAmountMinor,
-                this.DP,
-              ),
-            },
-          });
-        }
-
+      try {
         await tx
           .update(Accounts)
-          .set({
-            lienAmount: BigInt(restoredLienAmountMinor),
-            updatedAt: transactionAt,
-          })
+          .set(accountUpdatePayload)
           .where(
             and(eq(Accounts.id, account.id), eq(Accounts.tenantId, tenantId)),
           );
+      } catch (error) {
+        return throwAccountPgError(error, accountUpdatePayload, {
+          layer: 'LIB',
+        });
+      }
 
+      const lienUpdatePayload = {
+        status: targetStatus,
+        releasedBy: userId === 'SYSTEM' ? null : userId,
+        updatedAt: transactionAt,
+      };
+
+      try {
         const [updatedLien] = await tx
           .update(Liens)
-          .set({
-            status: targetStatus,
-            releasedBy: userId === 'SYSTEM' ? null : userId,
-            updatedAt: transactionAt,
-          })
+          .set(lienUpdatePayload)
           .where(
             and(
               eq(Liens.id, lien.id),
@@ -579,9 +531,9 @@ export class GLienService {
           releasedAmountMajor: this.calc.toMajorStr(lien.amount, this.DP),
           releasedAt: transactionAt,
         };
-      });
-    } catch (error) {
-      this.handleLienDbError(error, { lienId, tenantId });
-    }
+      } catch (error) {
+        return throwLienPgError(error, lienUpdatePayload, { layer: 'LIB' });
+      }
+    });
   }
 }

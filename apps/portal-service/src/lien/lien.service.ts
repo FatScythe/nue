@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 
 import { and, eq, isNull } from 'drizzle-orm';
 import moment from 'moment';
@@ -19,7 +19,7 @@ import {
 import { GLienService, GOfficeService } from '@libs/modules';
 import { BackgroundProcess, LienWorkerEnum } from '@libs/background-process';
 
-import { ClientException } from '../common/exceptions';
+import { throwNotFound, throwOfficeAccessDenied } from '../common/exceptions';
 
 @Injectable()
 export class LienService {
@@ -35,20 +35,6 @@ export class LienService {
 
   private get db() {
     return this.lienRepo.dbClient;
-  }
-
-  private throwClientError(data: {
-    message: string;
-    code?: string;
-    details?: Record<string, unknown>;
-    httpStatus?: HttpStatus;
-  }): never {
-    throw new ClientException(
-      data.message,
-      data.code ?? 'LNS',
-      data.details,
-      data.httpStatus ?? HttpStatus.BAD_REQUEST,
-    );
   }
 
   async getAllLien(query: GetLiensQueryDto, user: PortalReqUser) {
@@ -133,24 +119,18 @@ export class LienService {
       .limit(1);
 
     if (!account) {
-      this.throwClientError({
-        code: 'GL001',
-        message: 'Account not found',
-        httpStatus: HttpStatus.NOT_FOUND,
-        details: { accountId },
-      });
+      throwNotFound('Account not found', 'GL001', { accountId });
     }
 
     if (
       isDefined<number>(user.officeId) &&
       account.officeId !== user.officeId
     ) {
-      this.throwClientError({
-        code: 'OFFICE_ACCESS_DENIED',
-        message: 'Account does not belong to the specified office',
-        httpStatus: HttpStatus.FORBIDDEN,
-        details: { accountId, officeId: user.officeId },
-      });
+      throwOfficeAccessDenied(
+        'Account does not belong to the specified office',
+        undefined,
+        { accountId, officeId: user.officeId },
+      );
     }
 
     const { data: liens, meta } = await this.gLienService.getAccountLien(

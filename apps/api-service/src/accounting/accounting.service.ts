@@ -24,8 +24,7 @@ import { GLedgerService } from '@libs/modules';
 import { IdempotencyService } from '@libs/idempotency';
 
 import { GenericRespDto } from '../common/dto';
-import { ApiErrorCode } from '../common/enums';
-import { ApiException } from '../common/exception';
+import { throwBadRequest } from '../common/exception';
 import {
   CreateGlAccountRespDto,
   GlAccountItemRespDto,
@@ -62,19 +61,15 @@ export class AccountingService {
       });
 
       if (!parent) {
-        throw new ApiException(
-          ApiErrorCode.BadRequest,
-          'parent GL account not found',
-          { error_code: 'CGA002' },
-        );
+        throwBadRequest('parent GL account not found', {
+          error_code: 'CGA002',
+        });
       }
 
       if (parent.parentId) {
-        throw new ApiException(
-          ApiErrorCode.BadRequest,
-          'parent GL account is a sub ledger',
-          { error_code: 'CGA003' },
-        );
+        throwBadRequest('parent GL account is a sub ledger', {
+          error_code: 'CGA003',
+        });
       }
 
       parentGlId = parent.id;
@@ -201,19 +196,15 @@ export class AccountingService {
       });
 
       if (!parent) {
-        throw new ApiException(
-          ApiErrorCode.BadRequest,
-          'parent GL account not found',
-          { error_code: 'UGL001' },
-        );
+        throwBadRequest('parent GL account not found', {
+          error_code: 'UGL001',
+        });
       }
 
       if (parent.parentId) {
-        throw new ApiException(
-          ApiErrorCode.BadRequest,
-          'parent GL account is a sub ledger',
-          { error_code: 'UGL002' },
-        );
+        throwBadRequest('parent GL account is a sub ledger', {
+          error_code: 'UGL002',
+        });
       }
 
       resolvedParentId = parent.id;

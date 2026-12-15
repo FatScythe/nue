@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 
 import { plainToInstance } from 'class-transformer';
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
@@ -35,8 +35,11 @@ import { GAccountService } from '@libs/modules';
 import { AccountService } from '../account/account.service';
 import { AccountingService } from '../accounting/accounting.service';
 import { GenericRespDto } from '../common/dto';
-import { ApiErrorCode } from '../common/enums';
-import { ApiException } from '../common/exception';
+import {
+  throwBadRequest,
+  throwInvalidAccount,
+  throwOfficeAccessDenied,
+} from '../common/exception';
 import { ICalculateLoanRepayment } from '../common/types';
 import {
   ApproveLoanDto,
@@ -93,12 +96,8 @@ export class LoanService {
       isDefined<number>(officeId) &&
       data.account.officeId !== officeId
     ) {
-      throw new ApiException(
-        ApiErrorCode.AccessForbidden,
+      throwOfficeAccessDenied(
         'account does not belong to the specified office',
-        {
-          error_code: 'OFFICE_ACCESS_DENIED',
-        },
       );
     }
 
@@ -132,12 +131,7 @@ export class LoanService {
       accountData.type !== AccountProductType.Loan ||
       !loanDetails
     ) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'invalid loan account',
-        { error_code: 'GSL001' },
-        HttpStatus.NOT_FOUND,
-      );
+      throwBadRequest('invalid loan account', { error_code: 'GSL001' });
     }
 
     const { principalAmount, outstandingBalance, chargeValue, interestRate } =
@@ -404,11 +398,9 @@ export class LoanService {
     const activeTenor = this.calc.subtract(tenor, moratoriumPeriod);
 
     if (this.calc.isLessThanOrEqual(activeTenor, '0')) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'tenor must be greater than moratorium period',
-        { error_code: 'CLR001' },
-      );
+      throwBadRequest('tenor must be greater than moratorium period', {
+        error_code: 'CLR001',
+      });
     }
 
     // calculate fees and charges...
@@ -421,8 +413,7 @@ export class LoanService {
         chargeCalculationType === ChargeCalculationType.Percentage &&
         !this.calc.isWithinRange(chargeValue, '0', '100')
       ) {
-        throw new ApiException(
-          ApiErrorCode.BadRequest,
+        throwBadRequest(
           'charge value for calculation type must be between 0 and 100',
           { error_code: 'CLR002' },
         );
@@ -444,7 +435,7 @@ export class LoanService {
       } else if (chargeTime === ChargeTime.Upfront) {
         totalChargeAmount = chargeAmount;
       } else {
-        throw new ApiException(ApiErrorCode.BadRequest, 'invalid charge time', {
+        throwBadRequest('invalid charge time', {
           error_code: 'CLR002',
         });
       }
@@ -478,13 +469,9 @@ export class LoanService {
 
       emi = this.calc.divide(numerator, denominator);
     } else {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'invalid interest rate type',
-        {
-          error_code: 'CLR003',
-        },
-      );
+      throwBadRequest('invalid interest rate type', {
+        error_code: 'CLR003',
+      });
     }
 
     let balance = principalMajor;
@@ -594,12 +581,7 @@ export class LoanService {
     const loanDetails = result?.loanDetails;
 
     if (!accountData || !loanDetails) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'invalid loan account',
-        { error_code: 'APL001' },
-        HttpStatus.NOT_FOUND,
-      );
+      throwInvalidAccount({ error_code: 'APL001' }, 'invalid loan account');
     }
 
     if (
@@ -607,17 +589,17 @@ export class LoanService {
         accountData.status,
       )
     )
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        `invalid loan account status ${accountData.status}`,
-        { error_code: 'APL002' },
-      );
+      throwBadRequest(`invalid loan account status ${accountData.status}`, {
+        error_code: 'APL002',
+      });
 
     if (loanDetails.status !== LoanStatus.Pending) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        `cannot approve loan in status: ${loanDetails?.status}`,
-        { error_code: 'APL003' },
+      throwBadRequest(
+        `invalid status, cannot approve loan in status: ${loanDetails?.status}`,
+        {
+          error_code: 'APL003',
+          status: loanDetails.status,
+        },
       );
     }
 
@@ -625,11 +607,9 @@ export class LoanService {
       this.calc.isGreaterThan(loanDetails.chargeValue, '0') &&
       !loanDetails.feeIncomeGlAccountId
     )
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        `please provide fee income gl account code`,
-        { error_code: 'APL004' },
-      );
+      throwBadRequest(`please provide fee income gl account code`, {
+        error_code: 'APL004',
+      });
 
     await this.db.transaction(async (tx) => {
       if (accountData.status === AccountStatus.Pending) {
@@ -674,20 +654,14 @@ export class LoanService {
     const loanDetails = result?.loanDetails;
 
     if (!accountData || !loanDetails) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'invalid loan account',
-        { error_code: 'DCL001' },
-        HttpStatus.NOT_FOUND,
-      );
+      throwInvalidAccount({ error_code: 'DCL001' }, 'invalid loan account');
     }
 
     if (loanDetails?.status !== LoanStatus.Pending) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        `cannot decline loan in status: ${loanDetails?.status}`,
-        { error_code: 'DCL002' },
-      );
+      throwBadRequest(`cannot decline loan in status: ${loanDetails?.status}`, {
+        error_code: 'DCL002',
+        status: loanDetails.status,
+      });
     }
 
     await this.db.transaction(async (tx) => {
@@ -726,21 +700,15 @@ export class LoanService {
     const loanDetails = result?.loanDetails;
 
     if (!accountData || !loanDetails) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'invalid loan account',
-        { error_code: 'UAL001' },
-        HttpStatus.NOT_FOUND,
-      );
+      throwInvalidAccount({ error_code: 'UAL001' }, 'invalid loan account');
     }
 
     if (
       ![LoanStatus.Approved, LoanStatus.Declined].includes(loanDetails.status)
     ) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
+      throwBadRequest(
         `cannot undo decision for loan in status: ${loanDetails.status}`,
-        { error_code: 'UAL002' },
+        { error_code: 'UAL002', status: loanDetails.status },
       );
     }
 
@@ -807,16 +775,18 @@ export class LoanService {
       resolvedAccount.type !== AccountProductType.Loan ||
       !loanDetails
     ) {
-      throw new ApiException(ApiErrorCode.InvalidAccount, 'invalid account', {
-        error_code: 'ULD001',
-      });
+      throwInvalidAccount(
+        {
+          error_code: 'ULD001',
+        },
+        'invalid loan account',
+      );
     }
 
     const loanStatus = loanDetails.status;
 
     if (loanStatus !== LoanStatus.Pending) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
+      throwBadRequest(
         `unable to update details of non pending loan with status: ${loanStatus}`,
         { error_code: 'ULD002' },
       );
@@ -877,8 +847,7 @@ export class LoanService {
         });
 
         if (linkedAccounts.length !== linkedAccountIds.length) {
-          throw new ApiException(
-            ApiErrorCode.BadRequest,
+          throwBadRequest(
             'one or more linked accounts were not found or do not belong to this customer',
             { error_code: 'ULD005' },
           );
@@ -915,13 +884,9 @@ export class LoanService {
       if (dto.incomeGlCode) {
         const found = glAccounts.find((acc) => acc.code === dto.incomeGlCode);
         if (!found || found.status !== GlStatus.Active) {
-          throw new ApiException(
-            ApiErrorCode.BadRequest,
-            'invalid income gl code',
-            {
-              error_code: 'ULD007',
-            },
-          );
+          throwBadRequest('invalid income gl code', {
+            error_code: 'ULD007',
+          });
         }
         incomeGlId = found.id;
       }
@@ -929,13 +894,9 @@ export class LoanService {
       if (dto.feeGlCode) {
         const found = glAccounts.find((acc) => acc.code === dto.feeGlCode);
         if (!found || found.status !== GlStatus.Active) {
-          throw new ApiException(
-            ApiErrorCode.BadRequest,
-            'invalid fee gl code',
-            {
-              error_code: 'ULD008',
-            },
-          );
+          throwBadRequest('invalid fee gl code', {
+            error_code: 'ULD008',
+          });
         }
         feeGlId = found.id;
       }
@@ -1047,29 +1008,19 @@ export class LoanService {
       accountData.type !== AccountProductType.Loan ||
       !loanDetails
     ) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'invalid loan account',
-        { error_code: 'DBL001' },
-        HttpStatus.NOT_FOUND,
-      );
+      throwInvalidAccount({ error_code: 'DBL001' }, 'invalid loan account');
     }
 
     if (accountData.status !== AccountStatus.Active) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        `invalid loan account status: ${accountData.status}`,
-        { error_code: 'DBL002' },
-        HttpStatus.NOT_FOUND,
-      );
+      throwBadRequest(`invalid loan account status: ${accountData.status}`, {
+        error_code: 'DBL002',
+      });
     }
 
     if (loanDetails.status !== LoanStatus.Approved) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'only approved loans can be disbursed',
-        { error_code: 'DBL003' },
-      );
+      throwBadRequest('only approved loans can be disbursed', {
+        error_code: 'DBL003',
+      });
     }
 
     // resolve target accounts from DTO or fallback to loan details...
@@ -1079,8 +1030,7 @@ export class LoanService {
       repaymentAccountId ?? loanDetails.repaymentAccountId;
 
     if (!effectiveDisbursementAccountId || !effectiveRepaymentAccountId) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
+      throwBadRequest(
         'disbursement and repayment account must be provided or linked to the loan',
         { error_code: 'DBL004' },
       );
@@ -1091,8 +1041,7 @@ export class LoanService {
       accountId === effectiveDisbursementAccountId ||
       accountId === effectiveRepaymentAccountId
     ) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
+      throwBadRequest(
         'disbursement and repayment account cannot be the same as loan account',
         { error_code: 'DBL005' },
       );
@@ -1120,11 +1069,9 @@ export class LoanService {
 
     // ensure all requested accounts exist within the tenant...
     if (targetAccounts.length !== linkedAccountIds.length) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'one or more linked accounts were not found',
-        { error_code: 'DBL006' },
-      );
+      throwBadRequest('one or more linked accounts were not found', {
+        error_code: 'DBL006',
+      });
     }
 
     // pre-calculate principal and upfront fee values for validation & disbursement posting...
@@ -1152,18 +1099,16 @@ export class LoanService {
     // validate ownership, account type, and posting restrictions...
     for (const targetAcc of targetAccounts) {
       if (targetAcc.customerId !== accountData.customerId) {
-        throw new ApiException(
-          ApiErrorCode.BadRequest,
+        throwBadRequest(
           `account ${targetAcc.id} does not belong to the loan customer`,
-          { error_code: 'DBL007' },
+          { error_code: 'DBL007', accountId: targetAcc.id },
         );
       }
 
       if (targetAcc.type === AccountProductType.Loan) {
-        throw new ApiException(
-          ApiErrorCode.BadRequest,
-          `account ${targetAcc.id} is a loan account and cannot be used for disbursement or repayment`,
-          { error_code: 'DBL008' },
+        throwBadRequest(
+          `account is a loan account and cannot be used for disbursement or repayment`,
+          { error_code: 'DBL008', accountId: targetAcc.id },
         );
       }
 
@@ -1181,11 +1126,10 @@ export class LoanService {
       if (targetAcc.id === effectiveRepaymentAccountId) {
         // check status and postNoDebit (PND) restriction directly
         if (targetAcc.status !== AccountStatus.Active) {
-          throw new ApiException(
-            ApiErrorCode.BadRequest,
-            `repayment account is not active. current status: ${targetAcc.status}`,
-            { error_code: 'DBL010' },
-          );
+          throwBadRequest(`repayment account is not active`, {
+            error_code: 'DBL010',
+            currentStatus: targetAcc.status,
+          });
         }
 
         // resolve available balance including savings overdraft config before checking debit posting...
@@ -1225,11 +1169,9 @@ export class LoanService {
     }
 
     if (!disbursementAccount || !repaymentAccount) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        `invalid linked accounts provided`,
-        { error_code: 'DBL011' },
-      );
+      throwBadRequest(`invalid linked accounts provided`, {
+        error_code: 'DBL011',
+      });
     }
 
     // resolve fee gl account ID (from loan/product details)...
@@ -1285,35 +1227,27 @@ export class LoanService {
         .for('update');
 
       if (!accountLoanDetail) {
-        throw new ApiException(
-          ApiErrorCode.BadRequest,
-          `invalid acccount loan details`,
-          { error_code: 'DBL013' },
-        );
+        throwBadRequest(`invalid acccount loan details`, {
+          error_code: 'DBL013',
+        });
       }
 
       if (accountLoanDetail.status !== LoanStatus.Approved) {
-        throw new ApiException(
-          ApiErrorCode.BadRequest,
-          `invalid loan status: ${accountLoanDetail.status}`,
-          { error_code: 'DBL014' },
-        );
+        throwBadRequest(`invalid loan status`, {
+          error_code: 'DBL014',
+          status: accountLoanDetail.status,
+        });
       }
 
       // resolve loan control GL from product template...
       const loanGlId = product?.controlGlAccountId;
 
       if (!loanGlId) {
-        throw new ApiException(
-          ApiErrorCode.BadRequest,
-          `invalid loan account gl`,
-          { error_code: 'DBL015' },
-        );
+        throwBadRequest(`invalid loan account gl`, { error_code: 'DBL015' });
       }
 
       if (isUpfrontFeeApplied && !feeGlId) {
-        throw new ApiException(
-          ApiErrorCode.BadRequest,
+        throwBadRequest(
           `fee gl code is required for upfront fee disbursement`,
           { error_code: 'DBL017' },
         );

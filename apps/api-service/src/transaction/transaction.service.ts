@@ -32,8 +32,11 @@ import {
 } from '@libs/modules';
 
 import { AccountingService } from '../accounting/accounting.service';
-import { ApiErrorCode } from '../common/enums';
-import { ApiException } from '../common/exception';
+import {
+  throwBadRequest,
+  throwInvalidAccount,
+  throwOfficeAccessDenied,
+} from '../common/exception';
 import {
   AccountGlTransferDto,
   AccountToAccountTransferDto,
@@ -86,15 +89,11 @@ export class TransactionService {
       );
 
     if (!account) {
-      throw new ApiException(ApiErrorCode.InvalidAccount, 'account not found');
+      throwInvalidAccount();
     }
 
     if (isDefined<number>(officeId) && account.officeId !== officeId) {
-      throw new ApiException(
-        ApiErrorCode.AccessForbidden,
-        'office access denied',
-        { error_code: 'OFFICE_ACCESS_DENIED' },
-      );
+      throwOfficeAccessDenied();
     }
 
     const reference = query?.reference?.trim();
@@ -301,11 +300,9 @@ export class TransactionService {
     const { tenantId, id: userId, officeId } = user;
 
     if (dto.senderAccountId === dto.receiverAccountId) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'sender and receiver accounts must be different',
-        { error_code: 'TAA001' },
-      );
+      throwBadRequest('sender and receiver accounts must be different', {
+        error_code: 'TAA001',
+      });
     }
 
     const [senderAcc] = await this.db
@@ -325,20 +322,12 @@ export class TransactionService {
     const totalDeductionMajor = this.calc.add(amountMajor, feeAmountMajor);
 
     if (!senderAcc) {
-      throw new ApiException(
-        ApiErrorCode.InvalidAccount,
-        'invalid sender account',
-        { error_code: 'TAA002' },
-      );
+      throwInvalidAccount({ error_code: 'TAA002' }, 'invalid sender account');
     }
 
     if (isDefined<number>(officeId) && senderAcc.officeId !== officeId) {
-      throw new ApiException(
-        ApiErrorCode.AccessForbidden,
+      throwOfficeAccessDenied(
         'account does not belong to the specified office',
-        {
-          error_code: 'OFFICE_ACCESS_DENIED',
-        },
       );
     }
 
@@ -382,8 +371,7 @@ export class TransactionService {
       }
 
       if (!feeGlId) {
-        throw new ApiException(
-          ApiErrorCode.BadRequest,
+        throwBadRequest(
           `sender ${senderAcc.type} account has no configured fee income GL`,
           { error_code: 'TAA03' },
         );
@@ -456,22 +444,18 @@ export class TransactionService {
       .limit(1);
 
     if (!targetGl) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'invalid target general ledger',
-        { error_code: 'TAG001' },
-      );
+      throwBadRequest('invalid target general ledger', {
+        error_code: 'TAG001',
+      });
     }
 
     if (!targetGl.allowDirectBooking) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'direct booking not allowed for target gl',
-        { error_code: 'TAG002' },
-      );
+      throwBadRequest('direct booking not allowed for target gl', {
+        error_code: 'TAG002',
+      });
     }
     if (targetGl.status !== GlStatus.Active) {
-      throw new ApiException(ApiErrorCode.BadRequest, 'inactive target gl', {
+      throwBadRequest('inactive target gl', {
         error_code: 'TAG003',
       });
     }
@@ -497,9 +481,12 @@ export class TransactionService {
       .limit(1);
 
     if (!account) {
-      throw new ApiException(ApiErrorCode.InvalidAccount, 'account not found', {
-        error_code: 'TAG004',
-      });
+      throwInvalidAccount(
+        {
+          error_code: 'TAG004',
+        },
+        'account not found',
+      );
     }
 
     // balance check if debiting customer account...
@@ -512,12 +499,8 @@ export class TransactionService {
       });
 
       if (isDefined<number>(officeId) && account.officeId !== officeId) {
-        throw new ApiException(
-          ApiErrorCode.AccessForbidden,
+        throwOfficeAccessDenied(
           'account does not belong to the specified office',
-          {
-            error_code: 'OFFICE_ACCESS_DENIED',
-          },
         );
       }
     }

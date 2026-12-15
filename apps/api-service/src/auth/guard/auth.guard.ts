@@ -1,9 +1,4 @@
-import {
-  CanActivate,
-  ExecutionContext,
-  HttpStatus,
-  Injectable,
-} from '@nestjs/common';
+import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 
 // ext-libs...
@@ -15,7 +10,11 @@ import { ApiRequest } from '@libs/common';
 
 import { IS_NON_TOKEN, IS_PUBLIC_KEY } from '../../common/decorator';
 import { ApiErrorCode } from '../../common/enums';
-import { ApiException } from '../../common/exception';
+import {
+  throwForbidden,
+  throwInternalServerError,
+  throwUnAuthorized,
+} from '../../common/exception';
 import { AuthService } from '../auth.service';
 
 @Injectable()
@@ -61,11 +60,12 @@ export class AuthGuard implements CanActivate {
     const key = Array.isArray(rawKey) ? rawKey[0] : rawKey;
 
     if (!key || !key.startsWith('nsk_') || key.length < 20) {
-      throw new ApiException(
-        ApiErrorCode.InvalidAuthKey,
+      throwUnAuthorized(
+        {
+          error_code: 'VNTR001',
+        },
         'invalid credentials format',
-        { error_code: 'VNTR001' },
-        HttpStatus.UNAUTHORIZED,
+        ApiErrorCode.InvalidAuthKey,
       );
     }
 
@@ -85,11 +85,12 @@ export class AuthGuard implements CanActivate {
   }): Promise<boolean> {
     const authHeader = request.headers['authorization'];
     if (!authHeader?.startsWith('Bearer ')) {
-      throw new ApiException(
+      throwUnAuthorized(
+        {
+          error_code: 'VTR001',
+        },
+        undefined,
         ApiErrorCode.InvalidAuthKey,
-        'invalid credentials',
-        { error_code: 'VTR001' },
-        HttpStatus.UNAUTHORIZED,
       );
     }
 
@@ -97,11 +98,7 @@ export class AuthGuard implements CanActivate {
     const decoded = await this.authService.validateToken(token);
 
     if (!decoded || !decoded.sub)
-      throw new ApiException(
-        ApiErrorCode.AccessForbidden,
-        'invalid or expired token',
-        { error_code: 'VTR002' },
-      );
+      throwForbidden('invalid or expired token', { error_code: 'VTR002' });
 
     const queryCondition = and(
       eq(Users.status, UserStatus.Active),
@@ -121,11 +118,12 @@ export class AuthGuard implements CanActivate {
   }): Promise<boolean> {
     const user = await this.userRepo.findOneWithScope(queryCondition);
     if (!user) {
-      throw new ApiException(
+      throwUnAuthorized(
+        {
+          error_code: 'AVR001',
+        },
+        undefined,
         ApiErrorCode.InvalidAuthKey,
-        'invalid credentials',
-        { error_code: 'AVR001' },
-        HttpStatus.UNAUTHORIZED,
       );
     }
 
@@ -134,12 +132,7 @@ export class AuthGuard implements CanActivate {
         request.ip || (request.headers['x-forwarded-for'] as string);
 
       if (!incomingIp) {
-        throw new ApiException(
-          ApiErrorCode.AccessForbidden,
-          `invalid credentials.`,
-          { error_code: 'AVR002' },
-          HttpStatus.FORBIDDEN,
-        );
+        throwForbidden(undefined, { error_code: 'AVR002' });
       }
 
       const normalizedIp = incomingIp === '::1' ? '127.0.0.1' : incomingIp;
@@ -147,21 +140,18 @@ export class AuthGuard implements CanActivate {
       const isAllowed = user.whitelistedIps.includes(normalizedIp);
 
       if (!isAllowed) {
-        throw new ApiException(
-          ApiErrorCode.IpNotWhitelisted,
+        throwUnAuthorized(
+          { error_code: 'AVR003', incomingIp },
           `IP address ${incomingIp} is not authorized for this secret key.`,
-          { error_code: 'AVR003' },
+          ApiErrorCode.IpNotWhitelisted,
         );
       }
     }
 
     if (!user.id || !user.tenantId) {
-      throw new ApiException(
-        ApiErrorCode.InternalServerError,
-        'User or Tenant context is missing',
-        { error_code: 'AVR004' },
-        HttpStatus.INTERNAL_SERVER_ERROR,
-      );
+      throwInternalServerError('user or organization context is missing', {
+        error_code: 'AVR004',
+      });
     }
 
     const reqUser = {

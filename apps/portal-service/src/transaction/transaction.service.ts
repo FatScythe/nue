@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 
 import { isUUID, length } from 'class-validator';
 import { and, desc, eq, ilike, isNull, or } from 'drizzle-orm';
@@ -30,7 +30,11 @@ import {
 } from '@libs/modules';
 
 import { AccountingService } from '../accounting/accounting.service';
-import { ClientException } from '../common/exceptions';
+import {
+  throwBadRequest,
+  throwNotFound,
+  throwOfficeAccessDenied,
+} from '../common/exceptions';
 import { AccountGlTransferDto, AccountToAccountTransferDto } from './dto';
 
 @Injectable()
@@ -47,20 +51,6 @@ export class TransactionService {
 
   private get db() {
     return this.transactionRepo.dbClient;
-  }
-
-  private throwClientError(data: {
-    message: string;
-    code?: string;
-    details?: Record<string, unknown>;
-    httpStatus?: HttpStatus;
-  }): never {
-    throw new ClientException(
-      data.message,
-      data.code ?? 'TXS',
-      data.details,
-      data.httpStatus ?? HttpStatus.BAD_REQUEST,
-    );
   }
 
   async getAccountTransaction({
@@ -91,19 +81,13 @@ export class TransactionService {
       );
 
     if (!account) {
-      this.throwClientError({
-        message: 'Account not found',
-        code: 'GAT001',
-        httpStatus: HttpStatus.NOT_FOUND,
-      });
+      throwNotFound('Account not found', 'GAT001');
     }
 
     if (isDefined<number>(officeId) && account.officeId !== officeId) {
-      this.throwClientError({
-        message: 'Account does not belong to the specified office',
-        code: 'OFFICE_ACCESS_DENIED',
-        httpStatus: HttpStatus.FORBIDDEN,
-      });
+      throwOfficeAccessDenied(
+        'Account does not belong to the specified office',
+      );
     }
 
     const reference = query?.reference?.trim();
@@ -301,10 +285,10 @@ export class TransactionService {
     const { tenantId, sub: userId, officeId } = user;
 
     if (dto.senderAccountId === dto.receiverAccountId) {
-      this.throwClientError({
-        message: 'Sender and Receiver accounts must be different',
-        code: 'TAA001',
-      });
+      throwBadRequest(
+        'Sender and Receiver accounts must be different',
+        'TAA001',
+      );
     }
 
     const [senderAcc] = await this.db
@@ -328,17 +312,13 @@ export class TransactionService {
     const totalDeductionMajor = this.calc.add(amountMajor, feeAmountMajor);
 
     if (!senderAcc) {
-      this.throwClientError({
-        message: 'Invalid sender account',
-        code: 'TAA002',
-      });
+      throwBadRequest('Invalid sender account', 'TAA002');
     }
 
     if (isDefined<number>(officeId) && senderAcc.officeId !== officeId) {
-      this.throwClientError({
-        message: 'Account does not belong to the specified office',
-        code: 'OFFICE_ACCESS_DENIED',
-      });
+      throwOfficeAccessDenied(
+        'Account does not belong to the specified office',
+      );
     }
 
     // validates existence, status, PND restriction, and available balance against total deduction
@@ -381,10 +361,10 @@ export class TransactionService {
       }
 
       if (!feeGlId) {
-        this.throwClientError({
-          message: `Sender ${senderAcc.type} account has no configured fee income GL`,
-          code: 'TAA03',
-        });
+        throwBadRequest(
+          `Sender ${senderAcc.type} account has no configured fee income GL`,
+          'TAA03',
+        );
       }
     }
 
@@ -448,23 +428,14 @@ export class TransactionService {
       .limit(1);
 
     if (!targetGl) {
-      this.throwClientError({
-        message: 'Invalid target general ledger',
-        code: 'TAG001',
-      });
+      throwBadRequest('Invalid target general ledger', 'TAG001');
     }
 
     if (!targetGl.allowDirectBooking) {
-      this.throwClientError({
-        message: 'Direct booking not allowed for target gl',
-        code: 'TAG002',
-      });
+      throwBadRequest('Direct booking not allowed for target gl', 'TAG002');
     }
     if (targetGl.status !== GlStatus.Active) {
-      this.throwClientError({
-        message: 'Inactive target gl',
-        code: 'TAG003',
-      });
+      throwBadRequest('Inactive target gl', 'TAG003');
     }
 
     // retrieve customer account...
@@ -488,10 +459,7 @@ export class TransactionService {
       .limit(1);
 
     if (!account) {
-      this.throwClientError({
-        message: 'Account not found',
-        code: 'TAG004',
-      });
+      throwNotFound('Account not found', 'TAG004');
     }
 
     // balance check if debiting customer account...
@@ -504,10 +472,9 @@ export class TransactionService {
       });
 
       if (isDefined<number>(officeId) && account.officeId !== officeId) {
-        this.throwClientError({
-          message: 'Account does not belong to the specified office',
-          code: 'OFFICE_ACCESS_DENIED',
-        });
+        throwOfficeAccessDenied(
+          'Account does not belong to the specified office',
+        );
       }
     }
 

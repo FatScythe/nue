@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 
 import type { ApiReqUser } from '@lib/common/src/types';
 // ext-libs...
@@ -20,6 +20,7 @@ import {
   LoanStatus,
   MoratoriumType,
   RepaymentProcessingStrategy,
+  throwSavingsDetailPgError,
 } from '@libs/database';
 import * as schema from '@libs/database/drizzle/schemas';
 import {
@@ -48,7 +49,14 @@ import { GAccountService } from '@libs/modules';
 import { AccountingService } from '../accounting/accounting.service';
 import { GenericRespDto } from '../common/dto';
 import { ApiErrorCode } from '../common/enums';
-import { ApiException } from '../common/exception';
+import {
+  throwBadRequest,
+  throwInternalServerError,
+  throwInvalidAccount,
+  throwNotFound,
+  throwOfficeAccessDenied,
+  throwServiceUnavailable,
+} from '../common/exception';
 import {
   AccountItemRespDto,
   ActivateAccountDto,
@@ -109,18 +117,14 @@ export class AccountService {
     });
 
     if (!customer) {
-      throw new ApiException(ApiErrorCode.BadRequest, 'customer not found', {
+      throwNotFound('customer not found', {
         error_code: 'CSA001',
       });
     }
 
     if (isDefined<number>(officeId) && customer.officeId !== officeId) {
-      throw new ApiException(
-        ApiErrorCode.AccessForbidden,
+      throwOfficeAccessDenied(
         'customer does not belong to the specified office',
-        {
-          error_code: 'OFFICE_ACCESS_DENIED',
-        },
       );
     }
 
@@ -133,32 +137,25 @@ export class AccountService {
     });
 
     if (!accountProduct) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'invalid account product id',
-        { error_code: 'CSA002' },
-      );
+      throwNotFound('invalid account product id', {
+        error_code: 'CSA002',
+      });
     }
 
     if (accountProduct.type !== AccountProductType.Savings) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'selected product is not a savings account product',
-        { error_code: 'CSA003' },
-      );
+      throwBadRequest('account product is not a savings account product', {
+        error_code: 'CSA003',
+      });
     }
 
     if (accountProduct.status !== AccountProductStatus.Active) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'selected savings product is not active',
-        { error_code: 'CSA004' },
-      );
+      throwBadRequest('savings account product is not active', {
+        error_code: 'CSA004',
+      });
     }
 
     if (!accountProduct.controlGlAccountId) {
-      throw new ApiException(
-        ApiErrorCode.InternalServerError,
+      throwInternalServerError(
         'account product is missing a control GL account mapping',
         { error_code: 'CSA005' },
       );
@@ -171,11 +168,9 @@ export class AccountService {
 
     if (hasOpeningBalance) {
       if (!dto.cashGlCode) {
-        throw new ApiException(
-          ApiErrorCode.BadRequest,
-          'please provide cash gl code',
-          { error_code: 'CSA006' },
-        );
+        throwBadRequest('please provide cash gl code', {
+          error_code: 'CSA006',
+        });
       }
 
       const cashGl = await this.generalLedgerRepo.findOne({
@@ -188,19 +183,16 @@ export class AccountService {
       });
 
       if (!cashGl) {
-        throw new ApiException(
-          ApiErrorCode.BadRequest,
+        throwNotFound(
           'default cash vault GL account not found for opening balance funding',
           { error_code: 'CSA007' },
         );
       }
 
       if (cashGl.status !== GlStatus.Active) {
-        throw new ApiException(
-          ApiErrorCode.BadRequest,
-          'inactive default cash gl',
-          { error_code: 'CSA008' },
-        );
+        throwBadRequest('inactive default cash gl', {
+          error_code: 'CSA008',
+        });
       }
 
       cashGlId = cashGl.id;
@@ -292,14 +284,26 @@ export class AccountService {
 
       // fallback in case savingsDetails wasn't created inside createAccountRecord...
       if (!savingsDetails) {
-        await this.accountRepo.createSavingDetails(
-          {
-            accountId: account.id,
-            tenantId: user.tenantId!,
-            ...savingsDetailsInput,
-          },
-          tx,
-        );
+        try {
+          await this.accountRepo.createSavingDetails(
+            {
+              accountId: account.id,
+              tenantId: user.tenantId!,
+              ...savingsDetailsInput,
+            },
+            tx,
+          );
+        } catch (error) {
+          return throwSavingsDetailPgError(
+            error,
+            {
+              accountId: account.id,
+              tenantId: user.tenantId!,
+              ...savingsDetailsInput,
+            },
+            { layer: 'SERVICE' },
+          );
+        }
       }
 
       return plainToInstance(CreateSavingsAcctRespDto, {
@@ -328,20 +332,13 @@ export class AccountService {
     });
 
     if (!account) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'account not found',
-        { error_code: 'ACA001' },
-        HttpStatus.NOT_FOUND,
-      );
+      throwInvalidAccount({ error_code: 'ACA001' });
     }
 
     if (account.status === AccountStatus.Active) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'account is already active',
-        { error_code: 'ACA002' },
-      );
+      throwBadRequest('account is already active', {
+        error_code: 'ACA002',
+      });
     }
 
     const updatedAccount = await this.gAccountService.applyAccountUpdate(
@@ -359,11 +356,9 @@ export class AccountService {
     );
 
     if (!updatedAccount) {
-      throw new ApiException(
-        ApiErrorCode.InternalServerError,
-        'failed to activate account',
-        { error_code: 'ACA003' },
-      );
+      throwServiceUnavailable('failed to activate account', {
+        error_code: 'ACA003',
+      });
     }
 
     return plainToInstance(ActivateAccountRespDto, {
@@ -393,19 +388,16 @@ export class AccountService {
     });
 
     if (!account) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'account not found',
+      throwBadRequest(
+        'invalid account',
         { error_code: 'UAC001' },
-        HttpStatus.NOT_FOUND,
+        ApiErrorCode.InvalidAccount,
       );
     }
 
     if (isDefined<number>(officeId) && account.officeId !== officeId) {
-      throw new ApiException(
-        ApiErrorCode.AccessForbidden,
+      throwOfficeAccessDenied(
         'account does not belong to the specified office',
-        { error_code: 'OFFICE_ACCESS_DENIED' },
       );
     }
 
@@ -436,43 +428,33 @@ export class AccountService {
     });
 
     if (!accountProduct) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'invalid account product id',
-        { error_code: 'CLA001' },
-      );
+      throwNotFound('invalid account product id', {
+        error_code: 'CLA001',
+      });
     }
 
     if (accountProduct.type !== AccountProductType.Loan) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'selected product is not a loan account product',
-        { error_code: 'CLA002' },
-      );
+      throwBadRequest('product is not a loan account product', {
+        error_code: 'CLA002',
+      });
     }
 
     if (accountProduct.status !== AccountProductStatus.Active) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'invalid product status',
-        {
-          error_code: 'CLA003',
-          status: accountProduct.status,
-        },
-      );
+      throwBadRequest('invalid product status', {
+        error_code: 'CLA003',
+        status: accountProduct.status,
+      });
     }
 
     if (!accountProduct.controlGlAccountId) {
-      throw new ApiException(
-        ApiErrorCode.InternalServerError,
+      throwInternalServerError(
         'loan account product is missing a control GL account mapping',
         { error_code: 'CLA004' },
       );
     }
 
     if (!accountProduct.incomeGlAccountId) {
-      throw new ApiException(
-        ApiErrorCode.InternalServerError,
+      throwInternalServerError(
         'loan account product is missing an income GL account mapping',
         { error_code: 'CLA005' },
       );
@@ -509,18 +491,14 @@ export class AccountService {
     });
 
     if (!customer) {
-      throw new ApiException(ApiErrorCode.BadRequest, 'customer not found', {
+      throwBadRequest('customer not found', {
         error_code: 'CLA006',
       });
     }
 
     if (isDefined<number>(officeId) && customer.officeId !== officeId) {
-      throw new ApiException(
-        ApiErrorCode.AccessForbidden,
+      throwOfficeAccessDenied(
         'customer does not belong to the specified office',
-        {
-          error_code: 'OFFICE_ACCESS_DENIED',
-        },
       );
     }
 
@@ -542,8 +520,7 @@ export class AccountService {
       });
 
       if (linkedAccounts.length !== linkedAccountIds.length) {
-        throw new ApiException(
-          ApiErrorCode.BadRequest,
+        throwBadRequest(
           'one or more linked accounts were not found or do not belong to this customer',
           { error_code: 'CLA007' },
         );
@@ -632,12 +609,9 @@ export class AccountService {
     });
 
     if (!accountId || !accountNumber) {
-      throw new ApiException(
-        ApiErrorCode.InternalServerError,
-        'failed to create loan account record',
-        { error_code: 'CLA008' },
-        HttpStatus.INTERNAL_SERVER_ERROR,
-      );
+      throwServiceUnavailable('failed to create loan account record', {
+        error_code: 'CLA008',
+      });
     }
 
     return plainToInstance(CreateLoanAcctRespDto, {
@@ -824,21 +798,12 @@ export class AccountService {
     });
 
     if (!account) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'account not found',
-        { error_code: 'ANF001' },
-        HttpStatus.NOT_FOUND,
-      );
+      throwInvalidAccount({ error_code: 'ANF001' });
     }
 
     if (isDefined<number>(officeId) && account.officeId !== officeId) {
-      throw new ApiException(
-        ApiErrorCode.AccessForbidden,
+      throwOfficeAccessDenied(
         'account does not belong to the specified office',
-        {
-          error_code: 'OFFICE_ACCESS_DENIED',
-        },
       );
     }
 
@@ -894,19 +859,16 @@ export class AccountService {
         isNull(Accounts.deletedAt),
       ),
     });
+
     if (!account)
-      throw new ApiException(ApiErrorCode.InvalidAccount, 'invalid account', {
+      throwInvalidAccount({
         error_code: 'BDP001',
       });
 
     if (account.postNoDebit) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'account already on post no debit',
-        {
-          error_code: 'BDP002',
-        },
-      );
+      throwBadRequest('account already on post no debit', {
+        error_code: 'BDP002',
+      });
     }
 
     await this.gAccountService.applyAccountUpdate(
@@ -939,18 +901,14 @@ export class AccountService {
     });
 
     if (!account)
-      throw new ApiException(ApiErrorCode.InvalidAccount, 'invalid account', {
+      throwInvalidAccount({
         error_code: 'UDP001',
       });
 
     if (!account.postNoDebit) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'account does not have post no debit restriction',
-        {
-          error_code: 'UDP002',
-        },
-      );
+      throwBadRequest('account does not have post no debit restriction', {
+        error_code: 'UDP002',
+      });
     }
 
     await this.gAccountService.applyAccountUpdate(
@@ -992,18 +950,14 @@ export class AccountService {
     });
 
     if (!account)
-      throw new ApiException(ApiErrorCode.InvalidAccount, 'invalid account', {
+      throwInvalidAccount({
         error_code: 'BCP001',
       });
 
     if (account.postNoCredit) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'account already on post no credit',
-        {
-          error_code: 'BCP002',
-        },
-      );
+      throwBadRequest('account already on post no credit', {
+        error_code: 'BCP002',
+      });
     }
 
     await this.gAccountService.applyAccountUpdate(
@@ -1037,18 +991,14 @@ export class AccountService {
     });
 
     if (!account)
-      throw new ApiException(ApiErrorCode.InvalidAccount, 'invalid account', {
+      throwInvalidAccount({
         error_code: 'UCP001',
       });
 
     if (!account.postNoCredit) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'account does not have post no credit restriction',
-        {
-          error_code: 'UCP002',
-        },
-      );
+      throwBadRequest('account does not have post no credit restriction', {
+        error_code: 'UCP002',
+      });
     }
 
     await this.gAccountService.applyAccountUpdate(

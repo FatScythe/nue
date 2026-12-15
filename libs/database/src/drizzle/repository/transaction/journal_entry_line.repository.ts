@@ -8,8 +8,10 @@ import { BaseRepository } from '@libs/database/drizzle/base.repository';
 import { DATABASE_CONNECTION } from '@libs/database/drizzle/drizzle.provider';
 import * as schema from '@libs/database/drizzle/schemas';
 import { JournalEntryLines } from '@libs/database/drizzle/schemas';
-import { DBTransaction } from '@libs/database/drizzle/types';
+import { DbErrorPayload, DBTransaction } from '@libs/database/drizzle/types';
 import { CoreException } from '@libs/common';
+
+import { throwJournalEntryLinePgError } from '../../pg.error';
 
 @Injectable()
 export class JournalEntryLineRepository extends BaseRepository<
@@ -95,16 +97,20 @@ export class JournalEntryLineRepository extends BaseRepository<
     lines: (typeof JournalEntryLines.$inferInsert)[],
     tx?: DBTransaction,
   ): Promise<(typeof JournalEntryLines.$inferSelect)[]> {
-    const client = this.getClient(tx);
+    try {
+      const client = this.getClient(tx);
 
-    const validatedLines = await Promise.all(
-      lines.map((line) => this.transformAndValidate(line)),
-    );
+      const validatedLines = await Promise.all(
+        lines.map((line) => this.transformAndValidate(line)),
+      );
 
-    return await client
-      .insert(JournalEntryLines)
-      .values(validatedLines)
-      .returning();
+      return await client
+        .insert(JournalEntryLines)
+        .values(validatedLines)
+        .returning();
+    } catch (error) {
+      this.throwDbError(error);
+    }
   }
 
   /**
@@ -120,5 +126,11 @@ export class JournalEntryLineRepository extends BaseRepository<
       .select()
       .from(JournalEntryLines)
       .where(eq(JournalEntryLines.journalEntryId, journalEntryId));
+  }
+
+  protected throwDbError(error: unknown, payload?: DbErrorPayload): never {
+    return throwJournalEntryLinePgError(error, payload, {
+      layer: 'REPOSITORY',
+    });
   }
 }

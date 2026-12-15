@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 
 import { plainToInstance } from 'class-transformer';
 import { and, eq, ilike, isNull, or, SQL } from 'drizzle-orm';
@@ -39,8 +39,11 @@ import { GAccountService, GCustomerService, GKycService } from '@libs/modules';
 
 import { AccountingService } from '../accounting/accounting.service';
 import { GenericRespDto } from '../common/dto';
-import { ApiErrorCode } from '../common/enums';
-import { ApiException } from '../common/exception';
+import {
+  throwBadRequest,
+  throwInternalServerError,
+  throwOfficeAccessDenied,
+} from '../common/exception';
 import {
   AccountResponseDto,
   ActivateCustomerResponseDto,
@@ -152,19 +155,15 @@ export class CustomerService {
             .limit(1);
 
           if (!glAccount) {
-            throw new ApiException(
-              ApiErrorCode.BadRequest,
-              'invalid opening balance gl code',
-              { error_code: 'CC001' },
-            );
+            throwBadRequest('invalid opening balance gl code', {
+              error_code: 'CC001',
+            });
           }
 
           if (glAccount.status !== GlStatus.Active) {
-            throw new ApiException(
-              ApiErrorCode.BadRequest,
-              'inactive opening balance gl',
-              { error_code: 'CC002' },
-            );
+            throwBadRequest('inactive opening balance gl', {
+              error_code: 'CC002',
+            });
           }
 
           cashGlId = glAccount.id;
@@ -182,32 +181,25 @@ export class CustomerService {
           .limit(1);
 
         if (!savingsProduct) {
-          throw new ApiException(
-            ApiErrorCode.BadRequest,
-            'invalid account product id',
-            { error_code: 'CC003' },
-          );
+          throwBadRequest('invalid account product id', {
+            error_code: 'CC003',
+          });
         }
 
         if (savingsProduct.type !== AccountProductType.Savings) {
-          throw new ApiException(
-            ApiErrorCode.BadRequest,
-            'account product is not a savings product',
-            { error_code: 'CC004' },
-          );
+          throwBadRequest('account product is not a savings product', {
+            error_code: 'CC004',
+          });
         }
 
         if (savingsProduct.status !== AccountProductStatus.Active) {
-          throw new ApiException(
-            ApiErrorCode.BadRequest,
-            'savings product is not active',
-            { error_code: 'CC005' },
-          );
+          throwBadRequest('savings product is not active', {
+            error_code: 'CC005',
+          });
         }
 
         if (!savingsProduct.controlGlAccountId) {
-          throw new ApiException(
-            ApiErrorCode.InternalServerError,
+          throwInternalServerError(
             'account product is missing a control GL account mapping',
             { error_code: 'CC006' },
           );
@@ -303,12 +295,9 @@ export class CustomerService {
     });
 
     if (!customerId) {
-      throw new ApiException(
-        ApiErrorCode.InternalServerError,
-        'unable to create customer',
-        { error_code: 'CC007' },
-        HttpStatus.INTERNAL_SERVER_ERROR,
-      );
+      throwInternalServerError('unable to create customer', {
+        error_code: 'CC007',
+      });
     }
 
     return plainToInstance(CreateCustomerRespDto, {
@@ -436,23 +425,14 @@ export class CustomerService {
     });
 
     if (!rows || rows.length === 0) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'invalid customer',
-        { error_code: 'GCA001' },
-        HttpStatus.BAD_REQUEST,
-      );
+      throwBadRequest('invalid customer', { error_code: 'GCA001' });
     }
 
     const firstCustomer = rows[0]?.customer;
 
     if (isDefined<number>(officeId) && firstCustomer.officeId !== officeId) {
-      throw new ApiException(
-        ApiErrorCode.AccessForbidden,
+      throwOfficeAccessDenied(
         'customer does not belong to the specified office',
-        {
-          error_code: 'OFFICE_ACCESS_DENIED',
-        },
       );
     }
 
@@ -589,20 +569,11 @@ export class CustomerService {
     });
 
     if (!customer)
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        'invalid customer',
-        { error_code: 'GSC001' },
-        HttpStatus.BAD_REQUEST,
-      );
+      throwBadRequest('invalid customer', { error_code: 'GSC001' });
 
     if (isDefined<number>(officeId) && customer.officeId !== officeId) {
-      throw new ApiException(
-        ApiErrorCode.AccessForbidden,
+      throwOfficeAccessDenied(
         'customer does not belong to the specified office',
-        {
-          error_code: 'OFFICE_ACCESS_DENIED',
-        },
       );
     }
 
@@ -714,13 +685,9 @@ export class CustomerService {
     });
 
     if (!customer) {
-      throw new ApiException(
-        ApiErrorCode.BadRequest,
-        `Customer ${customerId} not found`,
-        {
-          error_code: 'UTC001',
-        },
-      );
+      throwBadRequest(`Customer ${customerId} not found`, {
+        error_code: 'UTC001',
+      });
     }
 
     const skipValidation = Boolean(dto.skipKycValidation);

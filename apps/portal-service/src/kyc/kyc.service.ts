@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 
 import { and, eq, isNull } from 'drizzle-orm';
 
@@ -23,7 +23,12 @@ import {
   TIER_RANK,
 } from '@libs/modules';
 
-import { ClientException } from '../common/exceptions';
+import {
+  throwBadRequest,
+  throwConflict,
+  throwForbidden,
+  throwNotFound,
+} from '../common/exceptions';
 import { CreateKycTierDto, GetKycTiersDto, UpdateKycTierDto } from './dto';
 
 @Injectable()
@@ -38,20 +43,6 @@ export class KycService {
     private readonly gCustomerService: GCustomerService,
     private readonly redisService: RedisService,
   ) {}
-
-  private throwClientError(data: {
-    message: string;
-    code?: string;
-    details?: Record<string, unknown>;
-    httpStatus?: HttpStatus;
-  }): never {
-    throw new ClientException(
-      data.message,
-      data.code ?? 'KCS',
-      data.details,
-      data.httpStatus ?? HttpStatus.BAD_REQUEST,
-    );
-  }
 
   private get db() {
     return this.kycRepo.dbClient;
@@ -84,11 +75,10 @@ export class KycService {
     });
 
     if (existing) {
-      this.throwClientError({
-        message: `Active KYC tier ${tier} already exists for ${customerType}. Update or delete it first.`,
-        code: 'CT001',
-        httpStatus: HttpStatus.CONFLICT,
-      });
+      throwConflict(
+        `Active KYC tier ${tier} already exists for ${customerType}. Update or delete it first.`,
+        'CT001',
+      );
     }
 
     const created = await this.kycRepo.create({
@@ -216,12 +206,7 @@ export class KycService {
     );
 
     if (!tier) {
-      this.throwClientError({
-        message: `KYC tier ${tierId} not found`,
-        code: 'GTI001',
-        httpStatus: HttpStatus.NOT_FOUND,
-        details: { tierId },
-      });
+      throwNotFound('KYC tier not found', 'GTI001', { tierId });
     }
 
     const usersMap = await this.gUserService.getTenantUsers(
@@ -273,12 +258,7 @@ export class KycService {
     });
 
     if (!existing) {
-      this.throwClientError({
-        message: `KYC tier ${tierId} not found`,
-        code: 'UPT001',
-        httpStatus: HttpStatus.NOT_FOUND,
-        details: { tierId },
-      });
+      throwNotFound('KYC tier not found', 'UPT001', { tierId });
     }
 
     const {
@@ -350,12 +330,7 @@ export class KycService {
     });
 
     if (!existing) {
-      this.throwClientError({
-        message: `KYC tier ${tierId} not found`,
-        code: 'DET001',
-        httpStatus: HttpStatus.NOT_FOUND,
-        details: { tierId },
-      });
+      throwBadRequest(`KYC tier ${tierId} not found`, 'DET001', { tierId });
     }
 
     await this.kycRepo.update(
@@ -396,11 +371,8 @@ export class KycService {
     });
 
     if (!customer) {
-      this.throwClientError({
-        message: `Customer ${customerId} not found`,
-        code: 'UCT001',
-        httpStatus: HttpStatus.NOT_FOUND,
-        details: { customerId },
+      throwNotFound('Customer not found', 'UCT001', {
+        customerId,
       });
     }
 
@@ -408,11 +380,10 @@ export class KycService {
 
     // block only if the user explicitly requested a bypass without `Kyc.approve`...
     if (dto.skipKycValidation && !canOverrideKyc) {
-      this.throwClientError({
-        message: 'You do not have permission to bypass KYC tier requirements',
-        code: 'KYC_OVERRIDE_FORBIDDEN',
-        httpStatus: HttpStatus.FORBIDDEN,
-      });
+      throwForbidden(
+        'You do not have permission to bypass KYC tier requirements',
+        'KYC_OVERRIDE_FORBIDDEN',
+      );
     }
 
     const skipValidation = Boolean(dto.skipKycValidation && canOverrideKyc);

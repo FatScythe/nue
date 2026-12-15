@@ -17,14 +17,13 @@ import {
   ChargeTime,
   DbClient,
   DBTransaction,
-  extractPgError,
   LoanDetails,
   LoanRepaymentFrequency,
   LoanStatus,
   MoratoriumType,
-  PgErrorCode,
   RepaymentProcessingStrategy,
   SavingsDetails,
+  throwAccountPgError,
 } from '@libs/database';
 import * as schema from '@libs/database/drizzle/schemas';
 import { Calculator, CoreException, isDefined } from '@libs/common';
@@ -1013,81 +1012,7 @@ export class GAccountService {
         })
         .returning();
     } catch (error) {
-      if (error instanceof CoreException) {
-        throw error;
-      }
-
-      const { pgCode, pgConstraint, pgDetail, pgColumn } =
-        extractPgError(error);
-
-      if (pgCode === PgErrorCode.UniqueViolation) {
-        if (
-          pgConstraint?.includes('account_number') ||
-          pgDetail?.includes('account_number')
-        ) {
-          this.throwError({
-            code: 'ACC_DUPLICATE_NUMBER',
-            message: 'an account with this account number already exists',
-            httpStatus: HttpStatus.CONFLICT,
-            details: {
-              pgConstraint,
-              pgDetail,
-              accountNumber,
-            },
-          });
-        }
-
-        if (
-          pgConstraint?.includes('reference') ||
-          pgDetail?.includes('reference')
-        ) {
-          this.throwError({
-            code: 'ACC_DUPLICATE_EXTERNALID',
-            message: 'an account with this external ID already exists',
-            httpStatus: HttpStatus.CONFLICT,
-            details: {
-              pgConstraint,
-              pgDetail,
-              ...(data?.externalId !== undefined && {
-                externalId: data?.externalId,
-              }),
-            },
-          });
-        }
-
-        this.throwError({
-          code: 'ACC_DUPLICATE_RECORD',
-          message: 'duplicate account record violates unique constraint',
-          httpStatus: HttpStatus.CONFLICT,
-          details: { pgCode, pgConstraint, pgDetail },
-        });
-      }
-
-      if (pgCode === PgErrorCode.ForeignKeyViolation) {
-        this.throwError({
-          code: 'ACC_INVALID_REFERENCE',
-          message:
-            'referenced customer, product, office, or user does not exist',
-          httpStatus: HttpStatus.BAD_REQUEST,
-          details: { pgCode, pgConstraint, pgDetail },
-        });
-      }
-
-      if (pgCode === PgErrorCode.NotNullViolation) {
-        this.throwError({
-          code: 'ACC_MISSING_REQUIRED_FIELD',
-          message: 'missing required account field',
-          httpStatus: HttpStatus.BAD_REQUEST,
-          details: { pgCode, pgConstraint, pgDetail },
-        });
-      }
-
-      this.throwError({
-        code: 'ACC_PERSISTENCE_ERROR',
-        message: 'failed to persist account changes',
-        httpStatus: HttpStatus.INTERNAL_SERVER_ERROR,
-        details: { pgCode, pgConstraint, pgDetail },
-      });
+      return throwAccountPgError(error, data, { layer: 'LIB' });
     }
 
     if (!account) {
@@ -1235,84 +1160,7 @@ export class GAccountService {
         )
         .returning();
     } catch (error) {
-      if (error instanceof CoreException) {
-        throw error;
-      }
-
-      const { pgCode, pgConstraint, pgDetail, pgColumn } =
-        extractPgError(error);
-
-      if (pgCode === PgErrorCode.UniqueViolation) {
-        if (
-          pgConstraint?.includes('reference') ||
-          pgDetail?.includes('reference')
-        ) {
-          this.throwError({
-            code: 'ACC_DUPLICATE_EXTERNALID',
-            message: 'an account with this external Id already exists',
-            httpStatus: HttpStatus.CONFLICT,
-            details: {
-              pgConstraint,
-              pgDetail,
-              ...(params?.patch?.reference !== undefined && {
-                externalId: params?.patch?.reference,
-              }),
-            },
-          });
-        }
-
-        this.throwError({
-          code: 'ACC_DUPLICATE_RECORD',
-          message: 'duplicate account record violates unique constraint',
-          httpStatus: HttpStatus.CONFLICT,
-          details: {
-            pgConstraint,
-            pgDetail,
-            dbPayload: { ...(params?.patch || {}) },
-          },
-        });
-      }
-
-      if (pgCode === PgErrorCode.ForeignKeyViolation) {
-        this.throwError({
-          code: 'ACC_INVALID_REFERENCE',
-          message:
-            'referenced customer, product, office, or user does not exist',
-          httpStatus: HttpStatus.BAD_REQUEST,
-          details: {
-            pgCode,
-            pgConstraint,
-            pgDetail,
-            dbPayload: { ...(params?.patch || {}) },
-          },
-        });
-      }
-
-      if (pgCode === PgErrorCode.NotNullViolation) {
-        this.throwError({
-          code: 'ACC_MISSING_REQUIRED_FIELD',
-          message: 'missing required account field',
-          httpStatus: HttpStatus.BAD_REQUEST,
-          details: {
-            pgCode,
-            pgConstraint,
-            pgDetail,
-            dbPayload: { ...(params?.patch || {}) },
-          },
-        });
-      }
-
-      this.throwError({
-        code: 'ACC_PERSISTENCE_ERROR',
-        message: 'failed to persist account changes',
-        httpStatus: HttpStatus.INTERNAL_SERVER_ERROR,
-        details: {
-          pgCode,
-          pgConstraint,
-          pgDetail,
-          dbPayload: { ...(params?.patch || {}) },
-        },
-      });
+      return throwAccountPgError(error, params.patch, { layer: 'LIB' });
     }
 
     if (!updatedAccount) {

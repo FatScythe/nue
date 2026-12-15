@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 
 import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 
@@ -10,7 +10,7 @@ import {
 import { PortalReqUser } from '@libs/common';
 import { GOfficeService } from '@libs/modules';
 
-import { ClientException } from '../../common/exceptions';
+import { throwNotFound } from '../../common/exceptions';
 
 @Injectable()
 export class UserOfficeService {
@@ -19,20 +19,6 @@ export class UserOfficeService {
     private readonly redisService: RedisService,
     private readonly userOfficeRepo: UserOfficeRepository,
   ) {}
-
-  private throwClientError(data: {
-    message: string;
-    code?: string;
-    details?: Record<string, unknown>;
-    httpStatus?: HttpStatus;
-  }): never {
-    throw new ClientException(
-      data.message,
-      data.code ?? 'UOFS',
-      data.details,
-      data.httpStatus ?? HttpStatus.BAD_REQUEST,
-    );
-  }
 
   private get db() {
     return this.userOfficeRepo.dbClient;
@@ -68,11 +54,8 @@ export class UserOfficeService {
     );
 
     if (invalidOfficeIds.length > 0) {
-      this.throwClientError({
-        message: `One or more offices do not exist in tenant ${tenantId}`,
-        code: 'OFFICE_NOT_FOUND',
-        details: { officeIds: invalidOfficeIds },
-        httpStatus: HttpStatus.BAD_REQUEST,
+      throwNotFound(`One or more offices do not exist`, 'OFFICE_NOT_FOUND', {
+        officeIds: invalidOfficeIds,
       });
     }
 
@@ -188,12 +171,11 @@ export class UserOfficeService {
       .returning({ officeId: UserOffices.officeId });
 
     if (!updated) {
-      this.throwClientError({
-        message: `Active office assignment not found for user ${data.userId} and office ${data.officeId}`,
-        code: 'USER_OFFICE_NOT_FOUND',
-        details: { userId: data.userId, officeId: data.officeId },
-        httpStatus: HttpStatus.NOT_FOUND,
-      });
+      throwNotFound(
+        'Active office assignment not found for user and office',
+        'USER_OFFICE_NOT_FOUND',
+        { userId: data.userId, officeId: data.officeId },
+      );
     }
 
     return { unassigned: true };

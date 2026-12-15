@@ -33,6 +33,11 @@ import {
   PgErrorCode,
   RedisService,
   SavingsDetails,
+  throwAccountPgError,
+  throwGeneralLedgerPgError,
+  throwJournalEntryLinePgError,
+  throwJournalEntryPgError,
+  throwTransactionPgError,
   TransactionCategory,
   Transactions,
   TransactionStatus,
@@ -231,24 +236,7 @@ export class GLedgerService {
 
       return created;
     } catch (error) {
-      if (error instanceof CoreException) {
-        throw error;
-      }
-
-      const { pgCode, pgConstraint } = extractPgError(error);
-      if (
-        pgCode === PgErrorCode.UniqueViolation &&
-        pgConstraint === IDX_GL_UNIQUE_TENANT_CODE
-      ) {
-        this.throwError({
-          code: 'GL_DUPLICATE_CODE',
-          message: `GL code ${code} already exists`,
-          httpStatus: HttpStatus.CONFLICT,
-          details: { code, pgCode, pgConstraint },
-        });
-      }
-
-      throw error;
+      return throwGeneralLedgerPgError(error, { ...params }, { layer: 'LIB' });
     }
   }
 
@@ -1017,21 +1005,34 @@ export class GLedgerService {
         const transactionId =
           isAcctToAcctTransfer || isSingleAccountToGl ? uuidv7() : null;
 
-        const [journal] = await txClient
-          .insert(JournalEntries)
-          .values({
-            id: uuidv7(),
-            tenantId: tenantId!,
-            reference: payload.referenceNumber,
-            transactionId,
-            entryDate: transactionAt,
-            description: payload?.comments || `bulk transfer`,
-            status: JournalEntryStatus.Posted,
-            officeId,
-            createdBy: userId,
-            approvedBy: userId,
-          })
-          .returning();
+        const journalInsertData = {
+          id: uuidv7(),
+          tenantId: tenantId!,
+          reference: payload.referenceNumber,
+          transactionId,
+          entryDate: transactionAt,
+          description: payload?.comments || `bulk transfer`,
+          status: JournalEntryStatus.Posted,
+          officeId,
+          createdBy: userId,
+          approvedBy: userId,
+        };
+        let journal: typeof JournalEntries.$inferSelect | undefined;
+        try {
+          [journal] = await txClient
+            .insert(JournalEntries)
+            .values(journalInsertData)
+            .returning();
+        } catch (error) {
+          throwJournalEntryPgError(error, journalInsertData, { layer: 'LIB' });
+        }
+
+        if (!journal)
+          this.throwError({
+            code: 'JOURNAL_ERROR',
+            message: 'unable to create journal entry to complete transaction',
+            httpStatus: HttpStatus.SERVICE_UNAVAILABLE,
+          });
 
         const accountUpdates: Array<typeof Accounts.$inferSelect> = [];
         const glLines: Array<typeof JournalEntryLines.$inferInsert> = [];
@@ -1264,7 +1265,13 @@ export class GLedgerService {
         }
 
         if (glLines.length > 0) {
-          await txClient.insert(JournalEntryLines).values(glLines);
+          try {
+            await txClient.insert(JournalEntryLines).values(glLines);
+          } catch (error) {
+            throwJournalEntryLinePgError(error, glLines, {
+              layer: 'LIB',
+            });
+          }
 
           // aggregate debit and credit deltas per GL account...
           const glBalanceDeltas = new Map<
@@ -1305,35 +1312,48 @@ export class GLedgerService {
             .filter((item) => item !== null);
 
           if (glUpdates.length > 0) {
-            await txClient
-              .insert(GeneralLedgers)
-              .values(glUpdates)
-              .onConflictDoUpdate({
-                target: GeneralLedgers.id,
-                set: {
-                  debit: sql`EXCLUDED.debit`,
-                  credit: sql`EXCLUDED.credit`,
-                  updatedAt: transactionAt,
-                },
-              });
+            try {
+              await txClient
+                .insert(GeneralLedgers)
+                .values(glUpdates)
+                .onConflictDoUpdate({
+                  target: GeneralLedgers.id,
+                  set: {
+                    debit: sql`EXCLUDED.debit`,
+                    credit: sql`EXCLUDED.credit`,
+                    updatedAt: transactionAt,
+                  },
+                });
+            } catch (error) {
+              throwGeneralLedgerPgError(error, glUpdates, { layer: 'LIB' });
+            }
           }
         }
 
-        if (transactionItems.length > 0)
-          await txClient.insert(Transactions).values(transactionItems);
-
-        if (accountUpdates.length > 0)
-          await txClient
-            .insert(Accounts)
-            .values(accountUpdates)
-            .onConflictDoUpdate({
-              target: Accounts.id,
-              set: {
-                bookBalance: sql`EXCLUDED.book_balance`,
-                updatedAt: transactionAt,
-              },
-            })
-            .returning();
+        if (transactionItems.length > 0) {
+          try {
+            await txClient.insert(Transactions).values(transactionItems);
+          } catch (error) {
+            throwTransactionPgError(error, transactionItems, { layer: 'LIB' });
+          }
+        }
+        if (accountUpdates.length > 0) {
+          try {
+            await txClient
+              .insert(Accounts)
+              .values(accountUpdates)
+              .onConflictDoUpdate({
+                target: Accounts.id,
+                set: {
+                  bookBalance: sql`EXCLUDED.book_balance`,
+                  updatedAt: transactionAt,
+                },
+              })
+              .returning();
+          } catch (error) {
+            throwAccountPgError(error, accountUpdates, { layer: 'LIB' });
+          }
+        }
 
         const result: PostLedgerResult = {
           journalId: journal.id,

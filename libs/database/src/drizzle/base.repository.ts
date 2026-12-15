@@ -6,32 +6,15 @@ import { PgTable } from 'drizzle-orm/pg-core';
 
 import { DATABASE_CONNECTION } from '@libs/database/drizzle/drizzle.provider';
 import * as schema from '@libs/database/drizzle/schemas';
-import { DatabaseClient, DBTransaction } from '@libs/database/drizzle/types';
+import {
+  DatabaseClient,
+  DbErrorPayload,
+  DBTransaction,
+  InferSelect,
+} from '@libs/database/drizzle/types';
 import { CoreException } from '@libs/common';
 
 import { extractPgError, PgErrorCode } from './pg.error';
-
-// checks if it is drizzle col. extract the primitive type else return what was passed...
-type UnwrapColumn<T> = T extends { _: { data: infer D } } ? D : T;
-
-export type InferSelect<T> = T extends PgTable
-  ? // if T is an entire table schema object (e.g. `selectFn: () => Users` | `selectFn: undefined`), return its full inferred row type...
-    T['_']['inferSelect']
-  : T extends Record<string, any>
-    ? // if T is is a custom object ...
-      {
-        // we loop 2ru each key and check if it is drizzle column...
-        [K in keyof T]: T[K] extends { _: { data: any } }
-          ? UnwrapColumn<T[K]> // it is drizzle col. extract the primitive type...
-          : T[K] extends PgTable // is it a entire table??...
-            ? T[K]['_']['inferSelect'] // we can just $inferSelect...
-            : T[K] extends Record<string, any>
-              ? InferSelect<T[K]> // rerun the loop...
-              : T[K]; // leave plain types...
-      }
-    : T;
-
-export type DbClient = DBTransaction | NodePgDatabase<typeof schema>;
 
 export abstract class BaseRepository<TTable extends PgTable> {
   dbClient: NodePgDatabase<typeof schema>;
@@ -70,7 +53,7 @@ export abstract class BaseRepository<TTable extends PgTable> {
 
       return result[0] || null;
     } catch (error) {
-      this.throwDbError(error);
+      this.throwDbError(error, data);
     }
   }
 
@@ -95,7 +78,7 @@ export abstract class BaseRepository<TTable extends PgTable> {
 
       return result;
     } catch (error) {
-      this.throwDbError(error);
+      this.throwDbError(error, data);
     }
   }
 
@@ -241,7 +224,7 @@ export abstract class BaseRepository<TTable extends PgTable> {
 
       return results[0] as T;
     } catch (error) {
-      this.throwDbError(error);
+      this.throwDbError(error, data);
     }
   }
 
@@ -276,7 +259,7 @@ export abstract class BaseRepository<TTable extends PgTable> {
 
   protected handleBaseDbError(
     error: unknown,
-    payload: Record<string, any> = {},
+    payload: DbErrorPayload = {},
   ): never {
     if (error instanceof CoreException) {
       throw error;
@@ -289,7 +272,7 @@ export abstract class BaseRepository<TTable extends PgTable> {
         code: 'DUPLICATE_RECORD',
         message: 'duplicate record violates unique constraint',
         httpStatus: HttpStatus.CONFLICT,
-        details: { pgConstraint, pgDetail, dbPayload: { ...payload } },
+        details: { pgConstraint, pgDetail, dbPayload: payload },
       });
     }
 
@@ -298,7 +281,7 @@ export abstract class BaseRepository<TTable extends PgTable> {
         code: 'INVALID_REFERENCE',
         message: 'referenced foreign record does not exist',
         httpStatus: HttpStatus.BAD_REQUEST,
-        details: { pgConstraint, pgDetail, dbPayload: { ...payload } },
+        details: { pgConstraint, pgDetail, dbPayload: payload },
       });
     }
 
@@ -307,7 +290,7 @@ export abstract class BaseRepository<TTable extends PgTable> {
         code: 'MISSING_REQUIRED_FIELD',
         message: 'missing required record field',
         httpStatus: HttpStatus.BAD_REQUEST,
-        details: { pgColumn, pgDetail, dbPayload: { ...payload } },
+        details: { pgColumn, pgDetail, dbPayload: payload },
       });
     }
 
@@ -316,7 +299,7 @@ export abstract class BaseRepository<TTable extends PgTable> {
         code: 'CHECK_VIOLATION',
         message: 'record violates check constraint',
         httpStatus: HttpStatus.BAD_REQUEST,
-        details: { pgConstraint, pgDetail, dbPayload: { ...payload } },
+        details: { pgConstraint, pgDetail, dbPayload: payload },
       });
     }
 
@@ -325,7 +308,7 @@ export abstract class BaseRepository<TTable extends PgTable> {
         code: 'DEADLOCK_DETECTED',
         message: 'transaction deadlock detected, please retry',
         httpStatus: HttpStatus.CONFLICT,
-        details: { pgConstraint, pgDetail, dbPayload: { ...payload } },
+        details: { pgConstraint, pgDetail, dbPayload: payload },
       });
     }
 
@@ -334,7 +317,7 @@ export abstract class BaseRepository<TTable extends PgTable> {
         code: 'SERIALIZATION_FAILURE',
         message: 'transaction serialization failure, please retry',
         httpStatus: HttpStatus.CONFLICT,
-        details: { pgConstraint, pgDetail, dbPayload: { ...payload } },
+        details: { pgConstraint, pgDetail, dbPayload: payload },
       });
     }
 
@@ -342,11 +325,11 @@ export abstract class BaseRepository<TTable extends PgTable> {
       code: 'PERSISTENCE_ERROR',
       message: 'failed to persist record',
       httpStatus: HttpStatus.INTERNAL_SERVER_ERROR,
-      details: { pgCode, pgConstraint, pgDetail, dbPayload: { ...payload } },
+      details: { pgCode, pgConstraint, pgDetail, dbPayload: payload },
     });
   }
 
-  protected throwDbError(error: unknown, payload?: Record<string, any>): never {
+  protected throwDbError(error: unknown, payload?: DbErrorPayload): never {
     this.handleBaseDbError(error, payload);
   }
 

@@ -6,15 +6,11 @@ import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { BaseRepository } from '@libs/database/drizzle/base.repository';
 import { DATABASE_CONNECTION } from '@libs/database/drizzle/drizzle.provider';
 import * as schema from '@libs/database/drizzle/schemas';
-import {
-  IDX_SINGLE_HQ_OFFICES_TENANT,
-  IDX_UNIQUE_OFFICE_CODE,
-  Offices,
-} from '@libs/database/drizzle/schemas';
-import { DBTransaction } from '@libs/database/drizzle/types';
+import { Offices } from '@libs/database/drizzle/schemas';
+import { DbErrorPayload, DBTransaction } from '@libs/database/drizzle/types';
 import { CoreException } from '@libs/common';
 
-import { extractPgError, PgErrorCode } from '../../pg.error';
+import { throwOfficePgError } from '../../pg.error';
 
 @Injectable()
 export class OfficeRepository extends BaseRepository<typeof Offices> {
@@ -110,43 +106,7 @@ export class OfficeRepository extends BaseRepository<typeof Offices> {
     return result[0] || null;
   }
 
-  protected override throwDbError(
-    error: unknown,
-    payload?: Record<string, any>,
-  ): never {
-    if (error instanceof CoreException) {
-      throw error;
-    }
-
-    const { pgCode, pgConstraint } = extractPgError(error);
-
-    if (pgCode === PgErrorCode.UniqueViolation) {
-      if (pgConstraint === IDX_SINGLE_HQ_OFFICES_TENANT) {
-        throw this.buildError({
-          message: 'A head office already exists',
-          code: 'UNIQUE_OFFICE_HQ',
-          details: {},
-          httpStatus: HttpStatus.CONFLICT,
-        });
-      }
-
-      if (pgConstraint === IDX_UNIQUE_OFFICE_CODE) {
-        throw this.buildError({
-          message: `Office code ${payload?.code} already exists for this tenant`,
-          code: 'UNIQUE_OFFICE_CODE',
-          details: { code: payload?.code },
-          httpStatus: HttpStatus.CONFLICT,
-        });
-      }
-
-      throw this.buildError({
-        message: 'Duplicate office record',
-        code: 'DUPLICATE_OFFICE',
-        httpStatus: HttpStatus.CONFLICT,
-        details: { pgCode, pgConstraint },
-      });
-    }
-
-    this.handleBaseDbError(error, payload);
+  protected throwDbError(error: unknown, payload?: DbErrorPayload): never {
+    return throwOfficePgError(error, payload, { layer: 'REPOSITORY' });
   }
 }

@@ -8,10 +8,11 @@ import { BaseRepository } from '@libs/database/drizzle/base.repository';
 import { DATABASE_CONNECTION } from '@libs/database/drizzle/drizzle.provider';
 import * as schema from '@libs/database/drizzle/schemas';
 import { Roles, Users } from '@libs/database/drizzle/schemas';
-import { DBTransaction } from '@libs/database/drizzle/types';
+import { DbErrorPayload, DBTransaction } from '@libs/database/drizzle/types';
 import { CoreException } from '@libs/common';
 
 import { UserStatus } from '../../enums';
+import { throwUserPgError } from '../../pg.error';
 
 @Injectable()
 export class UserRepository extends BaseRepository<typeof Users> {
@@ -125,14 +126,22 @@ export class UserRepository extends BaseRepository<typeof Users> {
     data: Omit<typeof Users.$inferInsert, 'id'> & { id?: string },
     tx?: DBTransaction,
   ) {
-    const transformedData = await this.transformAndValidate({
-      ...data,
-      id: data?.id || '',
-    });
-    const result = await this.getClient(tx)
-      .insert(Users)
-      .values(transformedData)
-      .returning();
-    return result[0];
+    try {
+      const transformedData = await this.transformAndValidate({
+        ...data,
+        id: data?.id || '',
+      });
+      const result = await this.getClient(tx)
+        .insert(Users)
+        .values(transformedData)
+        .returning();
+      return result[0];
+    } catch (error) {
+      this.throwDbError(error, data);
+    }
+  }
+
+  protected throwDbError(error: unknown, payload?: DbErrorPayload): never {
+    return throwUserPgError(error, payload, { layer: 'REPOSITORY' });
   }
 }

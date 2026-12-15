@@ -8,8 +8,10 @@ import { BaseRepository } from '@libs/database/drizzle/base.repository';
 import { DATABASE_CONNECTION } from '@libs/database/drizzle/drizzle.provider';
 import * as schema from '@libs/database/drizzle/schemas';
 import { AccountProducts } from '@libs/database/drizzle/schemas';
-import { DBTransaction } from '@libs/database/drizzle/types';
+import { DbErrorPayload, DBTransaction } from '@libs/database/drizzle/types';
 import { CoreException } from '@libs/common';
+
+import { throwAccountProductPgError } from '../../pg.error';
 
 @Injectable()
 export class AccountProductRepository extends BaseRepository<
@@ -111,5 +113,9 @@ export class AccountProductRepository extends BaseRepository<
       .limit(1);
 
     return result[0] || null;
+  }
+
+  protected throwDbError(error: unknown, payload?: DbErrorPayload): never {
+    return throwAccountProductPgError(error, payload, { layer: 'REPOSITORY' });
   }
 }

@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 
 import { isDefined } from 'class-validator';
 import { and, eq, isNull, or } from 'drizzle-orm';
@@ -37,7 +37,12 @@ import {
 } from '@libs/background-process';
 import { EmailTemplates } from '@libs/email';
 
-import { ClientException } from '../common/exceptions';
+import {
+  throwBadRequest,
+  throwConflict,
+  throwNotFound,
+  throwUnAuthorized,
+} from '../common/exceptions';
 import { configuration } from '../config';
 import { UserOfficeService } from '../office/services/user-office.service';
 import { GetAllUsersDto, InviteUserDto } from './dto';
@@ -56,33 +61,13 @@ export class UserService {
     private readonly gOfficeService: GOfficeService,
   ) {}
 
-  private throwClientError(data: {
-    message: string;
-    code?: string;
-    details?: Record<string, unknown>;
-    httpStatus?: HttpStatus;
-  }): never {
-    throw new ClientException(
-      data.message,
-      data.code ?? 'URS',
-      data.details,
-      data.httpStatus ?? HttpStatus.BAD_REQUEST,
-    );
-  }
-
   private get db() {
     return this.userRepo.dbClient;
   }
 
   async getCurrentUser(user: PortalReqUser) {
     const dbUser = await this.userRepo.findOneWithRole(eq(Users.id, user.sub));
-    if (!dbUser)
-      this.throwClientError({
-        message: 'Invalid Credentials',
-        code: 'GCU001',
-
-        httpStatus: HttpStatus.UNAUTHORIZED,
-      });
+    if (!dbUser) throwUnAuthorized(undefined, 'GCU001');
 
     const role = dbUser.role;
 
@@ -115,7 +100,7 @@ export class UserService {
     // if secret is not explicitly provided, fetch from DB using emailAddress...
     if (!secret) {
       if (!emailAddress) {
-        this.throwClientError({ message: 'Invalid Request', code: 'VOTP01' });
+        throwBadRequest('Invalid Request', 'VOTP01');
       }
 
       const normalizedEmailAddress = emailAddress.toLowerCase();
@@ -129,10 +114,7 @@ export class UserService {
       });
 
       if (!user || !user.otpKey) {
-        this.throwClientError({
-          message: 'Invalid user OTP configuration',
-          code: 'VOTP02',
-        });
+        throwBadRequest('Invalid user OTP configuration', 'VOTP02');
       }
 
       secret = user.otpKey;
@@ -151,10 +133,10 @@ export class UserService {
     const isValidToken = this.verifyTotp({ otpSecret: secret!, token });
 
     if (!isValidToken) {
-      this.throwClientError({
-        message: 'Invalid verification code from authenticator app',
-        code: 'VOTP03',
-      });
+      throwBadRequest(
+        'Invalid verification code from authenticator app',
+        'VOTP03',
+      );
     }
 
     return true;
@@ -212,10 +194,7 @@ export class UserService {
     );
 
     if (emailExist) {
-      this.throwClientError({
-        message: 'A team member with email already exist',
-        code: 'ITM001',
-      });
+      throwBadRequest('A team member with email already exist', 'ITM001');
     }
 
     const roleExist = await this.roleRepo.exists(
@@ -227,7 +206,7 @@ export class UserService {
     );
 
     if (!roleExist) {
-      this.throwClientError({ message: 'Invalid role', code: 'ITM002' });
+      throwBadRequest('Invalid role', 'ITM002');
     }
 
     const newUserId = uuidv7();
@@ -306,10 +285,7 @@ export class UserService {
     });
 
     if (!existingUser) {
-      this.throwClientError({
-        message: 'No pending invitation found for this user',
-        code: 'ITM003',
-      });
+      throwBadRequest('No pending invitation found for this user', 'ITM003');
     }
 
     // invalidate any old unused invite tokens for this user...
@@ -409,12 +385,7 @@ export class UserService {
       );
 
     if (!foundUser) {
-      this.throwClientError({
-        message: `user ${id} not found`,
-        code: 'FUID001',
-        details: { userId: id },
-        httpStatus: HttpStatus.NOT_FOUND,
-      });
+      throwNotFound('User not found', 'FUID001', { userId: id });
     }
 
     const rolesMap = await this.gRoleService.getTenantRoles(
@@ -459,12 +430,7 @@ export class UserService {
     });
 
     if (!existing) {
-      this.throwClientError({
-        message: `user ${id} not found`,
-        code: 'DEU001',
-        details: { userId: id },
-        httpStatus: HttpStatus.NOT_FOUND,
-      });
+      throwNotFound('user not found', 'DEU001', { userId: id });
     }
 
     const deletedEmail = existing.emailAddress
@@ -575,10 +541,7 @@ export class UserService {
 
   async resetUserOtp(userId: string, adminUser: PortalReqUser) {
     if (userId === adminUser.sub) {
-      this.throwClientError({
-        message: 'Unable to perform action on self',
-        code: 'UR001',
-      });
+      throwConflict('Unable to perform action on self', 'UR001');
     }
 
     // verify target user belongs to the same tenant and exists...
@@ -596,11 +559,7 @@ export class UserService {
     });
 
     if (!user) {
-      this.throwClientError({
-        message: 'User not found or unauthorized',
-        code: 'UR002',
-        details: { userId },
-      });
+      throwBadRequest('User not found or unauthorized', 'UR002', { userId });
     }
 
     // clear otpKey and disable OTP flag...
@@ -654,11 +613,7 @@ export class UserService {
 
   async blockUser(userId: string, adminUser: PortalReqUser) {
     if (userId === adminUser.sub) {
-      this.throwClientError({
-        message: 'Unable to perform action on self',
-        code: 'BU001',
-        httpStatus: HttpStatus.CONFLICT,
-      });
+      throwConflict('Unable to perform action on self', 'BU001');
     }
 
     // verify target user belongs to the same tenant and exists...
@@ -675,11 +630,7 @@ export class UserService {
     });
 
     if (!user) {
-      this.throwClientError({
-        message: 'User not found or unauthorized',
-        code: 'BU002',
-        details: { userId },
-      });
+      throwBadRequest('User not found or unauthorized', 'BU002', { userId });
     }
 
     const message = 'User account blocked successfully.';
@@ -688,10 +639,10 @@ export class UserService {
     }
 
     if (user.status !== UserStatus.Active) {
-      this.throwClientError({
-        message: 'Invalid user account. Cannot perform action for this user',
-        code: 'BU003',
-      });
+      throwBadRequest(
+        'Invalid user account. Cannot perform action for this user',
+        'BU003',
+      );
     }
 
     // block user's account...
@@ -706,10 +657,7 @@ export class UserService {
 
   async unblockUser(userId: string, adminUser: PortalReqUser) {
     if (userId === adminUser.sub) {
-      this.throwClientError({
-        message: 'Unable to perform action on self',
-        code: 'UBU01',
-      });
+      throwConflict('Unable to perform action on self', 'UBU01');
     }
 
     // verify target user belongs to the same tenant and exists...
@@ -726,11 +674,7 @@ export class UserService {
     });
 
     if (!user) {
-      this.throwClientError({
-        message: 'User not found or unauthorized',
-        code: 'UBU02',
-        details: { userId },
-      });
+      throwBadRequest('User not found or unauthorized', 'UBU02', { userId });
     }
 
     const message = 'User account activated successfully.';
@@ -739,10 +683,10 @@ export class UserService {
     }
 
     if (user.status !== UserStatus.Blocked) {
-      this.throwClientError({
-        message: 'Invalid user account. Cannot perform action for this user',
-        code: 'BU003',
-      });
+      throwBadRequest(
+        'Invalid user account. Cannot perform action for this user',
+        'BU003',
+      );
     }
 
     // activate user's account...
@@ -763,18 +707,14 @@ export class UserService {
     const uniqueOfficeIds = Array.from(new Set(payload?.officeIds));
 
     if (!payload.userId) {
-      this.throwClientError({
-        message: 'Please provide user id',
-        code: 'AUO001',
-        details: { userId: payload.userId },
+      throwBadRequest('Please provide user id', 'AUO001', {
+        userId: payload.userId,
       });
     }
 
     if (uniqueOfficeIds.length === 0) {
-      this.throwClientError({
-        message: 'Please provide office IDs to assign user',
-        code: 'AUO002',
-        details: { officeIds: payload.officeIds },
+      throwBadRequest('Please provide office IDs to assign user', 'AUO002', {
+        officeIds: payload.officeIds,
       });
     }
 
@@ -800,18 +740,14 @@ export class UserService {
     const tenantId = adminUser.tenantId!;
 
     if (!payload.userId) {
-      this.throwClientError({
-        message: 'Please provide user id',
-        code: 'UAUO01',
-        details: { userId: payload.userId },
+      throwBadRequest('Please provide user id', 'UAUO01', {
+        userId: payload.userId,
       });
     }
 
     if (!payload.officeId) {
-      this.throwClientError({
-        message: 'Please provide office id to unassign user',
-        code: 'UAUO02',
-        details: { officeId: payload.officeId },
+      throwBadRequest('Please provide office id to unassign user', 'UAUO02', {
+        officeId: payload.officeId,
       });
     }
 

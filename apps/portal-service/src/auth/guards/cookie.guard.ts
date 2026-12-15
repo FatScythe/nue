@@ -14,6 +14,7 @@ import { TokenSessionService } from '@libs/token';
 import { PortalReqUser } from '@libs/common';
 
 import { IS_PUBLIC_KEY } from '../../common/decorators';
+import { throwUnAuthorized } from '../../common/exceptions';
 import { configuration } from '../../config';
 import { AuthService } from '../auth.service';
 
@@ -65,15 +66,14 @@ export class CookieGuard implements CanActivate {
         return true;
       } catch (error: any) {
         if ((error as JsonWebTokenError)?.name !== 'TokenExpiredError') {
-          throw new UnauthorizedException('CG001: Invalid Credentials');
+          throwUnAuthorized('CG001');
         }
         // if it reaches here, it means it's a TokenExpiredError....
         // we fall through to the refreshToken logic below...
       }
     }
 
-    if (!refreshToken)
-      throw new UnauthorizedException('CG003: Invalid Credentials');
+    if (!refreshToken) throwUnAuthorized('CG003');
 
     try {
       const payload = (await this.jwtService.verifyAsync(refreshToken, {
@@ -100,7 +100,7 @@ export class CookieGuard implements CanActivate {
           ? 'Session expired, please login again'
           : 'Invalid Credentials';
 
-      throw new UnauthorizedException(`CG002: ${errorMessage}`);
+      throwUnAuthorized('CG001', errorMessage);
     }
 
     return true;

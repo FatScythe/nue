@@ -12,10 +12,14 @@ import {
   LoanDetails,
   SavingsDetails,
 } from '@libs/database/drizzle/schemas';
-import { DBTransaction } from '@libs/database/drizzle/types';
+import { DbErrorPayload, DBTransaction } from '@libs/database/drizzle/types';
 import { CoreException } from '@libs/common';
 
-import { extractPgError, PgErrorCode } from '../../pg.error';
+import {
+  throwAccountPgError,
+  throwLoanDetailPgError,
+  throwSavingsDetailPgError,
+} from '../../pg.error';
 
 @Injectable()
 export class AccountRepository extends BaseRepository<typeof Accounts> {
@@ -52,44 +56,52 @@ export class AccountRepository extends BaseRepository<typeof Accounts> {
     data: typeof SavingsDetails.$inferInsert,
     tx?: DBTransaction,
   ): Promise<typeof SavingsDetails.$inferSelect | null> {
-    const db = tx || this.db;
-    const { accountId, tenantId } = data;
+    try {
+      const db = tx || this.db;
+      const { accountId, tenantId } = data;
 
-    if (!tenantId)
-      throw this.buildError({
-        message: 'tenant id is required to open a savings account',
-      });
+      if (!tenantId)
+        throw this.buildError({
+          message: 'tenant id is required to open a savings account',
+        });
 
-    if (!accountId)
-      throw this.buildError({ message: 'parent account id is required' });
+      if (!accountId)
+        throw this.buildError({ message: 'parent account id is required' });
 
-    const result = await db.insert(SavingsDetails).values(data);
+      const result = await db.insert(SavingsDetails).values(data);
 
-    return result[0] || null;
+      return result[0] || null;
+    } catch (error) {
+      return throwSavingsDetailPgError(error, data, { layer: 'REPOSITORY' });
+    }
   }
 
   async createLoanDetails(
     data: typeof LoanDetails.$inferInsert,
     tx?: DBTransaction,
   ): Promise<typeof LoanDetails.$inferSelect | null> {
-    const db = tx || this.db;
-    const { accountId, tenantId } = data;
+    try {
+      const db = tx || this.db;
+      const { accountId, tenantId } = data;
 
-    if (!tenantId)
-      throw this.buildError({
-        message: 'tenant id is required to open a loan account',
-        code: 'ASRL',
-      });
+      if (!tenantId)
+        throw this.buildError({
+          message: 'tenant id is required to open a loan account',
+          code: 'ASRL',
+        });
 
-    if (!accountId)
-      throw this.buildError({
-        message: 'parent account id is required',
-        code: 'ASRL',
-      });
+      if (!accountId)
+        throw this.buildError({
+          message: 'parent account id is required',
+          code: 'ASRL',
+        });
 
-    const result = await db.insert(LoanDetails).values(data);
+      const result = await db.insert(LoanDetails).values(data);
 
-    return result[0] || null;
+      return result[0] || null;
+    } catch (error) {
+      return throwLoanDetailPgError(error, data, { layer: 'REPOSITORY' });
+    }
   }
 
   async transformAndValidate(
@@ -149,63 +161,7 @@ export class AccountRepository extends BaseRepository<typeof Accounts> {
     };
   }
 
-  throwDbError(error: unknown, payload?: Record<string, any>): never {
-    if (error instanceof CoreException) {
-      throw error;
-    }
-
-    const { pgCode, pgConstraint, pgDetail, pgColumn } = extractPgError(error);
-
-    if (pgCode === PgErrorCode.UniqueViolation) {
-      if (
-        pgConstraint?.includes('account_number') ||
-        pgDetail?.includes('account_number')
-      ) {
-        throw this.buildError({
-          code: 'ACC_DUPLICATE_NUMBER',
-          message: 'an account with this account number already exists',
-          httpStatus: HttpStatus.CONFLICT,
-          details: {
-            pgConstraint,
-            pgDetail,
-            ...(payload?.accountNumber !== undefined && {
-              accountNumber: payload.accountNumber,
-            }),
-          },
-        });
-      }
-
-      throw this.buildError({
-        code: 'ACC_DUPLICATE_RECORD',
-        message: 'duplicate account record violates unique constraint',
-        httpStatus: HttpStatus.CONFLICT,
-        details: { pgConstraint, pgDetail, dbPayload: { ...payload } },
-      });
-    }
-
-    if (pgCode === PgErrorCode.ForeignKeyViolation) {
-      throw this.buildError({
-        code: 'ACC_INVALID_REFERENCE',
-        message: 'referenced customer, product, office, or user does not exist',
-        httpStatus: HttpStatus.BAD_REQUEST,
-        details: { pgConstraint, pgDetail, dbPayload: { ...payload } },
-      });
-    }
-
-    if (pgCode === PgErrorCode.NotNullViolation) {
-      throw this.buildError({
-        code: 'ACC_MISSING_REQUIRED_FIELD',
-        message: 'missing required account field',
-        httpStatus: HttpStatus.BAD_REQUEST,
-        details: { pgColumn, pgDetail, dbPayload: { ...payload } },
-      });
-    }
-
-    throw this.buildError({
-      code: 'ACC_PERSISTENCE_ERROR',
-      message: 'failed to persist account changes',
-      httpStatus: HttpStatus.INTERNAL_SERVER_ERROR,
-      details: { pgCode, pgConstraint, pgDetail, dbPayload: { ...payload } },
-    });
+  protected throwDbError(error: unknown, payload?: DbErrorPayload): never {
+    return throwAccountPgError(error, payload, { layer: 'REPOSITORY' });
   }
 }

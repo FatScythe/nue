@@ -11,10 +11,7 @@ import {
   CustomerType,
   DbClient,
   DBTransaction,
-  extractPgError,
-  IDX_UNIQUE_CUSTOMERS_EMAIL_TENANT,
-  IDX_UNIQUE_CUSTOMERS_EXTERNALID_TENANT,
-  PgErrorCode,
+  throwCustomerPgError,
 } from '@libs/database';
 import * as schema from '@libs/database/drizzle/schemas';
 import { CoreException, isDefined } from '@libs/common';
@@ -190,36 +187,7 @@ export class GCustomerService {
 
       createdCustomer = inserted;
     } catch (error) {
-      const { pgCode, pgConstraint } = extractPgError(error);
-
-      if (pgCode === PgErrorCode.UniqueViolation) {
-        if (pgConstraint === IDX_UNIQUE_CUSTOMERS_EMAIL_TENANT) {
-          this.throwError({
-            message: 'customer with email already exist',
-            code: 'DUPLICATE_CUSTOMER_EMAIL',
-            httpStatus: HttpStatus.BAD_REQUEST,
-            details: { emailAddress: normalizedEmail, pgConstraint },
-          });
-        }
-
-        if (pgConstraint === IDX_UNIQUE_CUSTOMERS_EXTERNALID_TENANT) {
-          this.throwError({
-            message: 'customer with externalId already exist',
-            code: 'DUPLICATE_CUSTOMER_EXTERNAL_ID',
-            httpStatus: HttpStatus.BAD_REQUEST,
-            details: { externalId: data.externalId, pgConstraint },
-          });
-        }
-
-        this.throwError({
-          message: 'duplicate customer record',
-          code: 'DUPLICATE_CUSTOMER',
-          httpStatus: HttpStatus.BAD_REQUEST,
-          details: { pgConstraint },
-        });
-      }
-
-      throw error;
+      return throwCustomerPgError(error, data, { layer: 'LIB' });
     }
 
     if (!createdCustomer) {
@@ -329,27 +297,7 @@ export class GCustomerService {
 
       updatedCustomer = updated;
     } catch (error) {
-      const { pgCode, pgConstraint } = extractPgError(error);
-
-      if (pgCode === PgErrorCode.UniqueViolation) {
-        if (pgConstraint === IDX_UNIQUE_CUSTOMERS_EXTERNALID_TENANT) {
-          this.throwError({
-            message: 'customer with externalId already exist',
-            code: 'DUPLICATE_CUSTOMER_EXTERNAL_ID',
-            httpStatus: HttpStatus.BAD_REQUEST,
-            details: { externalId: data.externalId, pgConstraint },
-          });
-        }
-
-        this.throwError({
-          message: 'duplicate customer record',
-          code: 'DUPLICATE_CUSTOMER',
-          httpStatus: HttpStatus.BAD_REQUEST,
-          details: { pgConstraint },
-        });
-      }
-
-      throw error;
+      return throwCustomerPgError(error, data, { layer: 'LIB' });
     }
 
     if (!updatedCustomer) {
@@ -428,31 +376,35 @@ export class GCustomerService {
 
     const now = data.activationDate || new Date();
 
-    const [updatedCustomer] = await dbClient
-      .update(Customers)
-      .set({
-        status: CustomerStatus.Active,
-        approvedBy: data.approvedBy,
-        updatedAt: now,
-      })
-      .where(
-        and(
-          eq(Customers.id, data.customerId),
-          eq(Customers.tenantId, data.tenantId),
-          isNull(Customers.deletedAt),
-        ),
-      )
-      .returning();
+    try {
+      const [updatedCustomer] = await dbClient
+        .update(Customers)
+        .set({
+          status: CustomerStatus.Active,
+          approvedBy: data.approvedBy,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(Customers.id, data.customerId),
+            eq(Customers.tenantId, data.tenantId),
+            isNull(Customers.deletedAt),
+          ),
+        )
+        .returning();
 
-    if (!updatedCustomer) {
-      this.throwError({
-        message: 'unable to activate customer',
-        code: 'CUSTOMER_ACTIVATION_FAILED',
-        httpStatus: HttpStatus.INTERNAL_SERVER_ERROR,
-      });
+      if (!updatedCustomer) {
+        this.throwError({
+          message: 'unable to activate customer',
+          code: 'CUSTOMER_ACTIVATION_FAILED',
+          httpStatus: HttpStatus.INTERNAL_SERVER_ERROR,
+        });
+      }
+
+      return updatedCustomer;
+    } catch (error) {
+      return throwCustomerPgError(error, { ...data }, { layer: 'LIB' });
     }
-
-    return updatedCustomer;
   }
 
   /**

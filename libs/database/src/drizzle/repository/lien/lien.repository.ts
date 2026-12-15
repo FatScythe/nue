@@ -10,6 +10,9 @@ import * as schema from '@libs/database/drizzle/schemas';
 import { Liens } from '@libs/database/drizzle/schemas';
 import { CoreException } from '@libs/common';
 
+import { throwLienPgError } from '../../pg.error';
+import { DbErrorPayload } from '../../types';
+
 @Injectable()
 export class LienRepository extends BaseRepository<typeof Liens> {
   constructor(
@@ -66,5 +69,9 @@ export class LienRepository extends BaseRepository<typeof Liens> {
       createdAt: now,
       updatedAt: now,
     };
+  }
+
+  protected throwDbError(error: unknown, payload?: DbErrorPayload): never {
+    return throwLienPgError(error, payload, { layer: 'REPOSITORY' });
   }
 }
