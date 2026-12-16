@@ -36,3 +36,7 @@ export * from './office/office.service';
 // lien...
 export * from './lien/lien.module';
 export * from './lien/lien.service';
+
+// loan...
+export * from './loan/loan.module';
+export * from './loan/loan.service';
