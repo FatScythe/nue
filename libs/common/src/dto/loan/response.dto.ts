@@ -2,7 +2,39 @@ import { ApiProperty } from '@nestjs/swagger';
 
 import { Expose, Type } from 'class-transformer';
 
-import { RepaymentScheduleItemDto } from './single-loan.res.dto';
+export class RepaymentScheduleItemDto {
+  @ApiProperty({ example: 1 })
+  @Expose()
+  installmentNumber: number;
+
+  @ApiProperty({ example: '2026-10-15T00:00:00.000Z' })
+  @Expose()
+  dueDate: Date;
+
+  @ApiProperty({ example: '8333.33' })
+  @Expose()
+  principalAmount: string;
+
+  @ApiProperty({ example: '0.00' })
+  @Expose()
+  interestAmount: string;
+
+  @ApiProperty({ example: '9375.00' })
+  @Expose()
+  totalInstallment: string;
+
+  @ApiProperty({ example: '91666.67' })
+  @Expose()
+  remainingBalance: string;
+
+  @ApiProperty({ example: '0' })
+  @Expose()
+  chargeAmount: string;
+
+  @ApiProperty({ example: '0' })
+  @Expose()
+  chargePaid: string;
+}
 
 export class CalculateLoanRepaymentRespDto {
   @ApiProperty({

@@ -16,3 +16,7 @@ export * from './gl/request.dto';
 
 // lien
 export * from './lien/request.dto';
+
+// loan
+export * from './loan/request.dto';
+export * from './loan/response.dto';

@@ -13,7 +13,15 @@ import { ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { Resources } from '@libs/database';
 // libs...
 import { ParseUUID, RequestPath, type ApiReqUser } from '@libs/common';
-import { CreateLoanAccountDto } from '@libs/common/dto';
+import {
+  ApproveLoanDto,
+  CalculateLoanRepaymentDto,
+  CalculateLoanRepaymentRespDto,
+  CreateLoanAccountDto,
+  DeclineLoanDto,
+  DisburseLoanDto,
+  UpdateLoanDetailsDto,
+} from '@libs/common/dto';
 import { IdempotencyKey } from '@libs/idempotency';
 
 import { CreateLoanAcctRespDto } from '../account/dto';
@@ -24,15 +32,7 @@ import {
   Scope,
 } from '../common/decorator';
 import { GenericRespDto } from '../common/dto';
-import {
-  ApproveLoanDto,
-  CalculateLoanRepaymentDto,
-  CalculateLoanRepaymentRespDto,
-  DeclineLoanDto,
-  DisburseLoanDto,
-  SingleLoanRespDto,
-  UpdateLoanDetailsDto,
-} from './dto';
+import { SingleLoanRespDto } from './dto';
 import { LoanService } from './loan.service';
 
 @ApiTags('Loans')
@@ -98,7 +98,7 @@ export class LoanController {
     @Body() dto: ApproveLoanDto,
     @GetUser() user: ApiReqUser,
   ) {
-    return this.loanService.approveLoan(accountId, dto, user);
+    return this.loanService.approveLoan({ accountId, dto, user });
   }
 
   @Permissions('loan:approve')
@@ -113,7 +113,7 @@ export class LoanController {
     @Body() dto: DeclineLoanDto,
     @GetUser() user: ApiReqUser,
   ) {
-    return this.loanService.declineLoan(accountId, dto, user);
+    return this.loanService.declineLoan({ accountId, dto, user });
   }
 
   @Permissions('loan:approve')
