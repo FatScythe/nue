@@ -14,9 +14,10 @@ import { OfficeModule } from './office/office.module';
 import { AccountModule } from './account/account.module';
 import { AccountingModule } from './accounting/accounting.module';
 import { LienModule } from './lien/lien.module';
+import { LoanModule } from './loan/loan.module';
 
 @Module({
-  imports: [PConfigModule, AuthModule, UserModule, RoleModule, CustomerModule, AccountProductModule, KycModule, TransactionModule, OfficeModule, AccountModule, AccountingModule, LienModule],
+  imports: [PConfigModule, AuthModule, UserModule, RoleModule, CustomerModule, AccountProductModule, KycModule, TransactionModule, OfficeModule, AccountModule, AccountingModule, LienModule, LoanModule],
   controllers: [PortalServiceController],
   providers: [PortalService],
 })
