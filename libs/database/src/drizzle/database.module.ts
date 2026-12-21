@@ -5,35 +5,28 @@ import {
   DATABASE_CONNECTION,
   DrizzleProvider,
 } from '@libs/database/drizzle/drizzle.provider';
+
 import {
   AccountProductRepository,
   AccountRepository,
-  GeneralLedgerRepository,
-} from '@libs/database/drizzle/repository/account';
-import {
   CustomerRepository,
-  KycTierRepository,
-} from '@libs/database/drizzle/repository/customer';
-import { UserRepository } from '@libs/database/drizzle/repository/user';
-
-import {
+  GeneralLedgerRepository,
   JournalEntryLineRepository,
   JournalEntryRepository,
+  KycTierRepository,
   LienRepository,
   OfficeRepository,
   RoleRepository,
   TransactionRepository,
   UserOfficeRepository,
+  UserRepository,
 } from './repository';
-
-// import { REDIS_CLIENT, RedisProvider } from '@libs/database/drizzle/redis.provider';
 
 @Global()
 @Module({
   imports: [ConfigModule],
   providers: [
     DrizzleProvider,
-    // RedisProvider,
     CustomerRepository,
     KycTierRepository,
     AccountProductRepository,
@@ -50,7 +43,6 @@ import {
   ],
   exports: [
     DATABASE_CONNECTION,
-    // REDIS_CLIENT,
     CustomerRepository,
     KycTierRepository,
     AccountProductRepository,
