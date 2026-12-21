@@ -152,7 +152,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
     const responseBody = {
       status: 'failed',
-      error_description: errorMessage,
+      message: errorMessage,
       error: errorCode,
       error_details: errorDetails,
     };
