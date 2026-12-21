@@ -17,7 +17,12 @@ import {
   UserType,
 } from '@libs/database';
 import { TokenSessionService } from '@libs/token';
-import { PortalReqUser, randomHash } from '@libs/common';
+import {
+  hashData,
+  PortalReqUser,
+  randomHash,
+  verifyHashData,
+} from '@libs/common';
 import { GOfficeService } from '@libs/modules';
 import {
   BackgroundProcess,
@@ -31,7 +36,6 @@ import {
   throwNotFound,
   throwUnAuthorized,
 } from '../common/exceptions';
-import { hashData, verifyHashData } from '../common/utils';
 import { configuration } from '../config';
 import { UserService } from '../user/user.service';
 import {

@@ -1,15 +1,59 @@
 import { createHash, createHmac } from 'crypto';
 
+import { hash, verify } from 'argon2';
 import { Request } from 'express';
 import moment from 'moment';
 import { customAlphabet } from 'nanoid';
 
-import { DEFAULT_PERMISSION, Resources } from '@libs/database';
+import {
+  DEFAULT_PERMISSION,
+  GlCategory,
+  GlNormalBalance,
+  Resources,
+} from '@libs/database';
 import { RolePermissions } from '@libs/database/drizzle/types';
 
 import { PaginationMeta } from '../types';
 
-export * from './gl.utils';
+/**
+ * Hashes data using Argon2
+ */
+export const hashData = async (data: string) => {
+  return await hash(data);
+};
+
+/**
+ * Verifies plain data against a stored hash
+ * @param hash - The hashed string from your source e.g database
+ * @param data - The plain text string to verify (e.g., from a login dto)
+ * @returns boolean
+ */
+export const verifyHashData = async (
+  hash: string,
+  data: string,
+): Promise<boolean> => {
+  try {
+    return await verify(hash, data);
+  } catch (error) {
+    // returns false if verification fails or data is malformed...
+    return false;
+  }
+};
+
+/**
+ * helper to auto-assign the correct default normal balance based on GL category.
+ */
+export function getDefaultNormalBalance(category: GlCategory): GlNormalBalance {
+  switch (category) {
+    case GlCategory.Asset:
+    case GlCategory.Expense:
+      return GlNormalBalance.Debit;
+    case GlCategory.Liability:
+    case GlCategory.Equity:
+    case GlCategory.Income:
+      return GlNormalBalance.Credit;
+  }
+}
 
 /**
  * generates a time-bucketed string based on a minute interval...

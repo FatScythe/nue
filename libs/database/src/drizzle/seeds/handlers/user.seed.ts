@@ -1,6 +1,6 @@
 import { uuidv7 } from 'uuidv7';
 
-import { hashData } from '@app/portal-service/src/common/utils';
+import { hashData } from '@libs/common';
 
 import {
   DEFAULT_API_KEY,
