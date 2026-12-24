@@ -1,20 +1,22 @@
 import { HttpStatus, Inject } from '@nestjs/common';
 
-import { sql, SQL } from 'drizzle-orm';
+import { and, isNull, sql, SQL } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { PgTable } from 'drizzle-orm/pg-core';
 
 import { DATABASE_CONNECTION } from '@libs/database/drizzle/drizzle.provider';
 import * as schema from '@libs/database/drizzle/schemas';
 import {
-  DatabaseClient,
+  DBClient,
   DbErrorPayload,
   DBTransaction,
   InferSelect,
+  RowLockConfig,
+  RowLockMode,
 } from '@libs/database/drizzle/types';
 import { CoreException } from '@libs/common';
 
-import { extractPgError, PgErrorCode } from './pg.error';
+import { extractPgError, PgErrorCode } from '../pg.error';
 
 export abstract class BaseRepository<TTable extends PgTable> {
   dbClient: NodePgDatabase<typeof schema>;
@@ -83,7 +85,12 @@ export abstract class BaseRepository<TTable extends PgTable> {
   }
 
   async findOne<S extends Record<string, any> = never>(
-    options: { where?: SQL } & (
+    options: {
+      where?: SQL;
+      includeDeleted?: boolean;
+      lock?: RowLockMode;
+      lockConfig?: RowLockConfig;
+    } & (
       | { selectFn: (table: TTable) => S; joinFn: (query: any) => any }
       | { selectFn?: (table: TTable) => S }
     ),
@@ -91,68 +98,112 @@ export abstract class BaseRepository<TTable extends PgTable> {
   ): Promise<
     ([S] extends [never] ? TTable['_']['inferSelect'] : InferSelect<S>) | null
   > {
-    const client = this.getClient(tx);
-    const { where, selectFn } = options;
+    try {
+      const client = this.getClient(tx);
+      const {
+        where,
+        selectFn,
+        includeDeleted = false,
+        lock,
+        lockConfig,
+      } = options;
+      const combinedWhere = this.buildWhereClause(where, includeDeleted);
 
-    let query = selectFn
-      ? client.select(selectFn(this.table) as any).from(this.table as any)
-      : client.select().from(this.table as any);
+      let query: any = selectFn
+        ? client.select(selectFn(this.table) as any).from(this.table as any)
+        : client.select().from(this.table as any);
 
-    if ('joinFn' in options) {
-      query = options.joinFn(query);
+      if ('joinFn' in options && options.joinFn) {
+        query = options.joinFn(query);
+      }
+
+      if (combinedWhere) {
+        query = query.where(combinedWhere);
+      }
+
+      query = query.limit(1);
+
+      if (lock && typeof query.for === 'function') {
+        query = lockConfig ? query.for(lock, lockConfig) : query.for(lock);
+      }
+
+      const results = await query;
+
+      if (!results || (Array.isArray(results) && results.length === 0)) {
+        return null;
+      }
+
+      return results[0] as any;
+    } catch (error) {
+      this.throwDbError(error);
     }
-
-    const results = await query.where(where).limit(1);
-
-    if (!results || (Array.isArray(results) && results.length === 0)) {
-      return null;
-    }
-
-    return results[0] as any;
   }
 
   async findAll<S extends Record<string, any> = never>(
     options: {
       where?: SQL;
+      includeDeleted?: boolean;
       limit?: number;
       offset?: number;
       orderBy?: SQL | SQL[] | ((table: TTable) => SQL | SQL[]);
       joinFn?: (query: any) => any;
+      lock?: RowLockMode;
+      lockConfig?: RowLockConfig;
     } & ({ selectFn: (table: TTable) => S } | { selectFn?: undefined }),
     tx?: DBTransaction,
   ): Promise<
     ([S] extends [never] ? TTable['_']['inferSelect'] : InferSelect<S>)[]
   > {
-    const client = this.getClient(tx);
-    const { where, selectFn, limit, offset, orderBy, joinFn } = options;
+    try {
+      const client = this.getClient(tx);
+      const {
+        where,
+        includeDeleted = false,
+        selectFn,
+        limit,
+        offset,
+        orderBy,
+        joinFn,
+        lock,
+        lockConfig,
+      } = options;
+      const combinedWhere = this.buildWhereClause(where, includeDeleted);
 
-    let query: any = selectFn
-      ? client.select(selectFn(this.table) as any).from(this.table as any)
-      : client.select().from(this.table as any);
+      let query: any = selectFn
+        ? client.select(selectFn(this.table) as any).from(this.table as any)
+        : client.select().from(this.table as any);
 
-    if (joinFn) query = joinFn(query);
+      if (joinFn) query = joinFn(query);
 
-    if (where) query = query.where(where);
+      if (combinedWhere) query = query.where(combinedWhere);
 
-    if (orderBy) {
-      const orderExprs =
-        typeof orderBy === 'function' ? orderBy(this.table) : orderBy;
-      query = query.orderBy(
-        ...(Array.isArray(orderExprs) ? orderExprs : [orderExprs]),
-      );
+      if (orderBy) {
+        const orderExprs =
+          typeof orderBy === 'function' ? orderBy(this.table) : orderBy;
+        query = query.orderBy(
+          ...(Array.isArray(orderExprs) ? orderExprs : [orderExprs]),
+        );
+      }
+
+      if (typeof limit === 'number') query = query.limit(limit);
+
+      if (typeof offset === 'number') query = query.offset(offset);
+
+      if (lock && typeof query.for === 'function') {
+        query = lockConfig ? query.for(lock, lockConfig) : query.for(lock);
+      }
+
+      const results = await query;
+      return results as any;
+    } catch (error) {
+      this.throwDbError(error);
     }
-
-    if (typeof limit === 'number') query = query.limit(limit);
-
-    if (typeof offset === 'number') query = query.offset(offset);
-
-    const results = await query;
-    return results as any;
   }
 
   async findAndCount<S extends Record<string, any> = never>(
     options: {
       where?: SQL;
+      includeDeleted?: boolean;
       limit?: number;
       offset?: number;
       orderBy?: SQL | SQL[] | ((table: TTable) => SQL | SQL[]);
@@ -165,40 +216,53 @@ export abstract class BaseRepository<TTable extends PgTable> {
       number,
     ]
   > {
-    const client = this.getClient(tx);
-    const { where, selectFn, limit, offset, orderBy, joinFn } = options;
+    try {
+      const client = this.getClient(tx);
+      const {
+        where,
+        includeDeleted = false,
+        selectFn,
+        limit,
+        offset,
+        orderBy,
+        joinFn,
+      } = options;
+      const combinedWhere = this.buildWhereClause(where, includeDeleted);
 
-    let query: any = selectFn
-      ? client.select(selectFn(this.table) as any).from(this.table as any)
-      : client.select().from(this.table as any);
+      let query: any = selectFn
+        ? client.select(selectFn(this.table) as any).from(this.table as any)
+        : client.select().from(this.table as any);
 
-    if (joinFn) query = joinFn(query);
+      if (joinFn) query = joinFn(query);
 
-    if (where) query = query.where(where);
+      if (combinedWhere) query = query.where(combinedWhere);
 
-    if (orderBy) {
-      const orderExprs =
-        typeof orderBy === 'function' ? orderBy(this.table) : orderBy;
-      query = query.orderBy(
-        ...(Array.isArray(orderExprs) ? orderExprs : [orderExprs]),
-      );
+      if (orderBy) {
+        const orderExprs =
+          typeof orderBy === 'function' ? orderBy(this.table) : orderBy;
+        query = query.orderBy(
+          ...(Array.isArray(orderExprs) ? orderExprs : [orderExprs]),
+        );
+      }
+
+      if (typeof limit === 'number') query = query.limit(limit);
+      if (typeof offset === 'number') query = query.offset(offset);
+
+      let countQuery: any = client
+        .select({ count: sql<number>`count(*)` })
+        .from(this.table as any);
+
+      if (joinFn) countQuery = joinFn(countQuery);
+      if (combinedWhere) countQuery = countQuery.where(combinedWhere);
+
+      const [results, countResult] = await Promise.all([query, countQuery]);
+
+      const total = Number(countResult[0]?.count ?? 0);
+
+      return [results as any, total];
+    } catch (error) {
+      this.throwDbError(error);
     }
-
-    if (typeof limit === 'number') query = query.limit(limit);
-    if (typeof offset === 'number') query = query.offset(offset);
-
-    let countQuery: any = client
-      .select({ count: sql<number>`count(*)` })
-      .from(this.table as any);
-
-    if (joinFn) countQuery = joinFn(countQuery);
-    if (where) countQuery = countQuery.where(where);
-
-    const [results, countResult] = await Promise.all([query, countQuery]);
-
-    const total = Number(countResult[0]?.count ?? 0);
-
-    return [results as any, total];
   }
 
   async update<T extends Record<string, any> = TTable['_']['inferSelect']>(
@@ -212,8 +276,8 @@ export abstract class BaseRepository<TTable extends PgTable> {
       const results = await client
         .update(this.table as any)
         .set({
-          ...data,
           updatedAt: new Date(), // TODO: Triggers
+          ...data,
         })
         .where(where)
         .returning();
@@ -229,32 +293,44 @@ export abstract class BaseRepository<TTable extends PgTable> {
   }
 
   async delete(where: SQL, tx?: DBTransaction) {
-    const client = this.getClient(tx);
-    const [result] = await client.delete(this.table).where(where).returning();
-    return result;
+    try {
+      const client = this.getClient(tx);
+      const [result] = await client.delete(this.table).where(where).returning();
+      return result;
+    } catch (error) {
+      this.throwDbError(error, {});
+    }
   }
 
   async count(where?: SQL, tx?: DBTransaction): Promise<number> {
-    const client = this.getClient(tx);
+    try {
+      const client = this.getClient(tx);
 
-    const result = await client
-      .select({ count: sql`count(*)` })
-      .from(this.table as any)
-      .where(where);
+      const result = await client
+        .select({ count: sql`count(*)` })
+        .from(this.table as any)
+        .where(where);
 
-    return Number(result[0]?.count ?? 0);
+      return Number(result[0]?.count ?? 0);
+    } catch (error) {
+      this.throwDbError(error);
+    }
   }
 
   async exists(where: SQL | undefined, tx?: DBTransaction): Promise<boolean> {
-    const client = this.getClient(tx);
+    try {
+      const client = this.getClient(tx);
 
-    const result = await client
-      .select({ dummy: sql`1` })
-      .from(this.table as any)
-      .where(where)
-      .limit(1);
+      const result = await client
+        .select({ dummy: sql`1` })
+        .from(this.table as any)
+        .where(where)
+        .limit(1);
 
-    return result.length > 0;
+      return result.length > 0;
+    } catch (error) {
+      this.throwDbError(error);
+    }
   }
 
   protected handleBaseDbError(
@@ -333,9 +409,39 @@ export abstract class BaseRepository<TTable extends PgTable> {
     this.handleBaseDbError(error, payload);
   }
 
-  protected getClient(tx?: DBTransaction): DatabaseClient {
+  protected getClient(tx?: DBTransaction): DBClient {
     // If 'tx' exists, we use it (ensuring ACID compliance)
     // otherwise, we use the main pool...
     return tx || this.db;
+  }
+
+  protected getSoftDeleteFilter(includeDeleted = false): SQL | undefined {
+    if (includeDeleted) {
+      return undefined;
+    }
+
+    const tableRecord = this.table as unknown as Record<string, unknown>;
+    const deletedAtColumn = tableRecord.deletedAt;
+
+    if (!deletedAtColumn) {
+      return undefined;
+    }
+
+    return isNull(deletedAtColumn as any);
+  }
+
+  protected buildWhereClause(
+    where: SQL | undefined,
+    includeDeleted = false,
+  ): SQL | undefined {
+    const filters = [where, this.getSoftDeleteFilter(includeDeleted)].filter(
+      (expr): expr is SQL => Boolean(expr),
+    );
+
+    if (filters.length === 0) {
+      return undefined;
+    }
+
+    return filters.length === 1 ? filters[0] : and(...filters);
   }
 }

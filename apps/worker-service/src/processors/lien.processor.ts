@@ -140,14 +140,11 @@ export class LienProcessor extends BaseWorkerHost {
         job.data,
       );
 
-    await this.gLienService.releaseLien(
-      {
-        lienId,
-        tenantId,
-        userId: 'SYSTEM',
-      },
-      this.db,
-    );
+    await this.gLienService.releaseLien({
+      lienId,
+      tenantId,
+      userId: 'SYSTEM',
+    });
 
     return `[LIEN_PROCESSOR]: Lien: ${lienId} expired and available balance restored successfully for account: ${accountId}`;
   }

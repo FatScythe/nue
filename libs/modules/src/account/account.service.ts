@@ -1,21 +1,22 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 
-import { and, count, eq, isNull } from 'drizzle-orm';
-import { NodePgDatabase } from 'drizzle-orm/node-postgres';
+import { and, eq, isNull } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 
 import {
   ACCOUNT_PRODUCT_PROTECTED_FIELDS,
   AccountOverrideEntry,
+  AccountProductRepository,
   AccountProducts,
   AccountProductStatus,
   AccountProductType,
+  AccountRepository,
   Accounts,
   AccountStatus,
   AccountTenorUnit,
   ChargeCalculationType,
   ChargeTime,
-  DbClient,
+  DBClient,
   DBTransaction,
   LoanDetails,
   LoanRepaymentFrequency,
@@ -23,17 +24,19 @@ import {
   MoratoriumType,
   RepaymentProcessingStrategy,
   SavingsDetails,
-  throwAccountPgError,
 } from '@libs/database';
 import * as schema from '@libs/database/drizzle/schemas';
 import { Calculator, CoreException, isDefined } from '@libs/common';
 
 import { GMiscService } from '../misc/misc.service';
 import { GOfficeService } from '../office/office.service';
+import { throwLibModuleError } from '../utils';
 
 @Injectable()
 export class GAccountService {
   constructor(
+    private readonly accountRepo: AccountRepository,
+    private readonly accountProductRepo: AccountProductRepository,
     private readonly calc: Calculator,
     private readonly gMiscService: GMiscService,
     private readonly gOfficeService: GOfficeService,
@@ -51,10 +54,9 @@ export class GAccountService {
     httpStatus?: HttpStatus;
     details?: Record<string, unknown>;
   }): never {
-    throw new CoreException({
+    return throwLibModuleError({
       code,
       message,
-      layer: 'LIB',
       module: 'ACCOUNT',
       httpStatus,
       details,
@@ -99,7 +101,7 @@ export class GAccountService {
   }) {
     if (!account) {
       this.throwError({
-        code: 'ACC001',
+        code: 'APA001',
         message: 'invalid account',
         httpStatus: HttpStatus.NOT_FOUND,
       });
@@ -107,7 +109,7 @@ export class GAccountService {
 
     if (account.status !== AccountStatus.Active) {
       this.throwError({
-        code: 'ACC002',
+        code: 'APA002',
         message: `account is not active. current status: ${account.status}`,
         httpStatus: HttpStatus.BAD_REQUEST,
         details: { status: account.status },
@@ -116,7 +118,7 @@ export class GAccountService {
 
     if (account.type === AccountProductType.Loan) {
       this.throwError({
-        code: 'ACC003',
+        code: 'APA003',
         message:
           'direct transfers to loan accounts are not permitted; use the loan repayment channel',
         httpStatus: HttpStatus.BAD_REQUEST,
@@ -125,7 +127,7 @@ export class GAccountService {
 
     if (entryType === 'credit' && account.postNoCredit) {
       this.throwError({
-        code: 'ACC004',
+        code: 'APA004',
         message: `account is restricted for credit transactions (PNC). reason: ${account.restrictionReason || 'none specified'}`,
         httpStatus: HttpStatus.BAD_REQUEST,
         details: { restrictionReason: account.restrictionReason },
@@ -134,7 +136,7 @@ export class GAccountService {
 
     if (entryType === 'debit' && account.postNoDebit) {
       this.throwError({
-        code: 'ACC005',
+        code: 'APA005',
         message: `account is restricted for debit transactions (PND). reason: ${account.restrictionReason || 'none specified'}`,
         httpStatus: HttpStatus.BAD_REQUEST,
         details: { restrictionReason: account.restrictionReason },
@@ -149,7 +151,7 @@ export class GAccountService {
 
       if (this.calc.isLessThan(BigInt(availableBalance), amountMinor)) {
         this.throwError({
-          code: 'ACC006',
+          code: 'APA006',
           message:
             'insufficient available funds taking into consideration active liens and overdraft limits',
           httpStatus: HttpStatus.BAD_REQUEST,
@@ -176,14 +178,12 @@ export class GAccountService {
 
     while (attempts < maxAttempts && !isUnique) {
       // get count (current count + attempts to offset if a collision is found)...
-      const result = await tx
-        .select({ count: count() })
-        .from(Accounts)
-        .where(
-          and(eq(Accounts.tenantId, tenantId), eq(Accounts.officeId, officeId)),
-        );
+      const count = await this.accountRepo.count(
+        and(eq(Accounts.tenantId, tenantId), eq(Accounts.officeId, officeId)),
+        tx,
+      );
 
-      const nextSequence = Number(result[0].count) + 1 + attempts;
+      const nextSequence = Number(count + 1) + attempts;
 
       // format to 10 digits...
       const branchPrefix = officeId.toString().padStart(3, '0').slice(-3);
@@ -223,31 +223,32 @@ export class GAccountService {
    *
 - @throws {CoreException} RADC001 - Account not found for the given accountId and tenantId
    */
-  async resolveAccountDetailsWithConfig(params: {
-    accountId: string;
-    tenantId: number;
-    officeId: number | null;
-    account?: Pick<
-      typeof Accounts.$inferSelect,
-      | 'id'
-      | 'productId'
-      | 'lienAmount'
-      | 'bookBalance'
-      | 'status'
-      | 'type'
-      | 'tenantId'
-      | 'officeId'
-    > &
-      Partial<typeof Accounts.$inferSelect>;
-    product?: typeof AccountProducts.$inferSelect | null;
-    accountDetails?:
-      | typeof LoanDetails.$inferSelect
-      | typeof SavingsDetails.$inferSelect
-      | null;
-    tx: DbClient;
-  }) {
-    const { accountId, tenantId, officeId, tx } = params;
-    const dbClient = tx as unknown as NodePgDatabase<typeof schema>;
+  async resolveAccountDetailsWithConfig(
+    params: {
+      accountId: string;
+      tenantId: number;
+      officeId: number | null;
+      account?: Pick<
+        typeof Accounts.$inferSelect,
+        | 'id'
+        | 'productId'
+        | 'lienAmount'
+        | 'bookBalance'
+        | 'status'
+        | 'type'
+        | 'tenantId'
+        | 'officeId'
+      > &
+        Partial<typeof Accounts.$inferSelect>;
+      product?: typeof AccountProducts.$inferSelect | null;
+      accountDetails?:
+        | typeof LoanDetails.$inferSelect
+        | typeof SavingsDetails.$inferSelect
+        | null;
+    },
+    tx?: DBTransaction,
+  ) {
+    const { accountId, tenantId, officeId } = params;
 
     const protectedFields = new Set(ACCOUNT_PRODUCT_PROTECTED_FIELDS);
 
@@ -284,13 +285,15 @@ export class GAccountService {
     // fetch account if not provided...
     const resolvedAccount =
       params.account ??
-      (await dbClient.query.Accounts.findFirst({
-        where: and(
-          eq(Accounts.id, accountId),
-          eq(Accounts.tenantId, tenantId),
-          isNull(Accounts.deletedAt),
-        ),
-      }));
+      (await this.accountRepo.findOne(
+        {
+          where: and(
+            eq(Accounts.id, accountId),
+            eq(Accounts.tenantId, tenantId),
+          ),
+        },
+        tx,
+      ));
 
     if (!resolvedAccount) {
       this.throwError({
@@ -313,12 +316,15 @@ export class GAccountService {
       params.product !== undefined
         ? params.product
         : resolvedAccount.productId
-          ? await dbClient.query.AccountProducts.findFirst({
-              where: and(
-                eq(schema.AccountProducts.id, resolvedAccount.productId),
-                eq(schema.AccountProducts.tenantId, tenantId),
-              ),
-            })
+          ? await this.accountProductRepo.findOne(
+              {
+                where: and(
+                  eq(schema.AccountProducts.id, resolvedAccount.productId),
+                  eq(schema.AccountProducts.tenantId, tenantId),
+                ),
+              },
+              tx,
+            )
           : null;
 
     const allowedFields = product?.overridableFields;
@@ -334,12 +340,15 @@ export class GAccountService {
               Pick<typeof schema.LoanDetails.$inferSelect, 'accountId'>)
           | null
           | undefined) ??
-        (await dbClient.query.LoanDetails.findFirst({
-          where: and(
-            eq(LoanDetails.accountId, resolvedAccount.id),
-            eq(LoanDetails.tenantId, tenantId),
-          ),
-        }));
+        (await this.accountRepo.findOneLoanDetail(
+          {
+            where: and(
+              eq(LoanDetails.accountId, resolvedAccount.id),
+              eq(LoanDetails.tenantId, tenantId),
+            ),
+          },
+          tx,
+        ));
 
       if (rawLoan) {
         const {
@@ -501,12 +510,15 @@ export class GAccountService {
               Pick<typeof SavingsDetails.$inferSelect, 'accountId'>)
           | null
           | undefined) ??
-        (await dbClient.query.SavingsDetails.findFirst({
-          where: and(
-            eq(SavingsDetails.accountId, resolvedAccount.id),
-            eq(SavingsDetails.tenantId, tenantId),
-          ),
-        }));
+        (await this.accountRepo.findOneSavingsDetail(
+          {
+            where: and(
+              eq(SavingsDetails.accountId, resolvedAccount.id),
+              eq(SavingsDetails.tenantId, tenantId),
+            ),
+          },
+          tx,
+        ));
 
       if (rawSavings) {
         const toBigIntOrNull = (val: unknown): bigint | null => {
@@ -603,49 +615,53 @@ export class GAccountService {
   /**
 - Resolves available balance using book/lien balances, overrides, and product overdraft config.
    */
-  async resolveAvailableBalance(params: {
-    account: Partial<typeof Accounts.$inferSelect> &
-      Pick<typeof Accounts.$inferSelect, 'bookBalance' | 'lienAmount'> & {
-        id?: string;
-        type?: AccountProductType | string;
-        productId?: string | null;
-        tenantId?: number;
-      };
-    product?: Partial<typeof schema.AccountProducts.$inferSelect> | null;
-    accountDetails?:
-      | (Partial<typeof SavingsDetails.$inferSelect> & {
-          overrides?: AccountOverrideEntry[] | null;
-        })
-      | (Partial<typeof schema.LoanDetails.$inferSelect> & {
-          overrides?: AccountOverrideEntry[] | null;
-        })
-      | null;
-    tx: DbClient;
-  }): Promise<bigint> {
-    const { account, tx } = params;
-    const dbClient = tx as unknown as NodePgDatabase<typeof schema>;
+  async resolveAvailableBalance(
+    params: {
+      account: Partial<typeof Accounts.$inferSelect> &
+        Pick<typeof Accounts.$inferSelect, 'bookBalance' | 'lienAmount'> & {
+          id?: string;
+          type?: AccountProductType | string;
+          productId?: string | null;
+          tenantId?: number;
+        };
+      product?: Partial<typeof schema.AccountProducts.$inferSelect> | null;
+      accountDetails?:
+        | (Partial<typeof SavingsDetails.$inferSelect> & {
+            overrides?: AccountOverrideEntry[] | null;
+          })
+        | (Partial<typeof schema.LoanDetails.$inferSelect> & {
+            overrides?: AccountOverrideEntry[] | null;
+          })
+        | null;
+    },
+    tx?: DBTransaction,
+  ): Promise<bigint> {
+    const { account, product, accountDetails } = params;
 
     let overdraftLimit = 0n;
 
     // overdraft applies to savings accounts when enabled by product/override config...
     if (account.type === AccountProductType.Savings) {
-      let resolvedProduct = params.product;
+      let resolvedProduct = product;
       if (
         resolvedProduct === undefined &&
         account.productId &&
         account.tenantId
       ) {
-        resolvedProduct = await dbClient.query.AccountProducts.findFirst({
-          where: and(
-            eq(schema.AccountProducts.id, account.productId),
-            eq(schema.AccountProducts.tenantId, account.tenantId),
-          ),
-        });
+        resolvedProduct = await this.accountProductRepo.findOne(
+          {
+            where: and(
+              eq(schema.AccountProducts.id, account.productId),
+              eq(schema.AccountProducts.tenantId, account.tenantId),
+            ),
+          },
+          tx,
+        );
       }
 
-      let resolvedDetails = params.accountDetails;
+      let resolvedDetails = accountDetails;
       if (resolvedDetails === undefined && account.id && account.tenantId) {
-        resolvedDetails = await dbClient.query.SavingsDetails.findFirst({
+        resolvedDetails = await this.accountRepo.findOneSavingsDetail({
           where: and(
             eq(SavingsDetails.accountId, account.id),
             eq(SavingsDetails.tenantId, account.tenantId),
@@ -895,10 +911,8 @@ export class GAccountService {
         'accountId' | 'tenantId'
       >;
     },
-    db: DBTransaction,
+    tx: DBTransaction,
   ) {
-    const dbClient = db;
-
     const resolvedOfficeId = await this.gOfficeService.resolveOfficeId(
       {
         tenantId: data.tenantId,
@@ -906,8 +920,8 @@ export class GAccountService {
         userId: data.userId,
         userOfficeId: data.userOfficeId,
       },
-      dbClient,
       false,
+      tx,
     );
 
     if (!isDefined<number>(resolvedOfficeId)) {
@@ -923,7 +937,7 @@ export class GAccountService {
     const accountNumber = await this.generateAccountNumber(
       data.tenantId,
       resolvedOfficeId,
-      dbClient,
+      tx,
     );
 
     // resolve product if not already provided...
@@ -933,15 +947,15 @@ export class GAccountService {
       !data.isProductChecked || data.productType === AccountProductType.Loan;
 
     if (!accountProduct && shouldCheckProduct) {
-      [accountProduct] = await dbClient
-        .select()
-        .from(AccountProducts)
-        .where(
-          and(
+      accountProduct = await this.accountProductRepo.findOne(
+        {
+          where: and(
             eq(AccountProducts.id, data.productId),
             eq(AccountProducts.tenantId, data.tenantId),
           ),
-        );
+        },
+        tx,
+      );
 
       if (!accountProduct) {
         this.throwError({
@@ -983,37 +997,30 @@ export class GAccountService {
 
     const createdAt = data.createdAt || new Date();
 
-    let account: typeof Accounts.$inferInsert | undefined;
-
-    try {
-      // insert into db via repository layer...
-      [account] = await dbClient
-        .insert(Accounts)
-        .values({
-          id: uuidv7(),
-          tenantId: data.tenantId,
-          productId: data.productId,
-          type: data.productType,
-          customerId: data.customerId,
-          accountName: data.accountName,
-          accountNumber,
-          officeId: resolvedOfficeId,
-          lienAmount: BigInt('0'),
-          postNoCredit: data.pnc || false,
-          postNoDebit: data.pnd || false,
-          bookBalance: 0n,
-          status: data.status || AccountStatus.Pending,
-          approvedBy: data.userId,
-          createdBy: data.userId,
-          activationDate:
-            data.status === AccountStatus.Active ? createdAt : null,
-          createdAt,
-          reference: data.externalId || null,
-        })
-        .returning();
-    } catch (error) {
-      return throwAccountPgError(error, data, { layer: 'LIB' });
-    }
+    // insert into db via repository layer...
+    const account = await this.accountRepo.create(
+      {
+        id: uuidv7(),
+        tenantId: data.tenantId,
+        productId: data.productId,
+        type: data.productType,
+        customerId: data.customerId,
+        accountName: data.accountName,
+        accountNumber,
+        officeId: resolvedOfficeId,
+        lienAmount: BigInt('0'),
+        postNoCredit: data.pnc || false,
+        postNoDebit: data.pnd || false,
+        bookBalance: 0n,
+        status: data.status || AccountStatus.Pending,
+        approvedBy: data.userId,
+        createdBy: data.userId,
+        activationDate: data.status === AccountStatus.Active ? createdAt : null,
+        createdAt,
+        reference: data.externalId || null,
+      },
+      tx,
+    );
 
     if (!account) {
       this.throwError({
@@ -1031,32 +1038,26 @@ export class GAccountService {
       data.productType === AccountProductType.Savings &&
       data.savingsDetailsInput
     ) {
-      [createdSavingsDetails] = await dbClient
-        .insert(SavingsDetails)
-        .values({
-          accountId: account.id,
-          tenantId: data.tenantId,
-          targetAmount: data.savingsDetailsInput.targetAmount ?? null,
-          targetDate: data.savingsDetailsInput.targetDate ?? null,
-          lockPeriodEnd: data.savingsDetailsInput.lockPeriodEnd ?? null,
-          withdrawalCountThisMonth:
-            data.savingsDetailsInput.withdrawalCountThisMonth ?? 0,
-          ...(data.savingsDetailsInput.feeIncomeGlAccountId !== undefined && {
-            feeIncomeGlAccountId: data.savingsDetailsInput.feeIncomeGlAccountId,
-          }),
-        })
-        .returning();
+      createdSavingsDetails = await this.accountRepo.createSavingDetails({
+        accountId: account.id,
+        tenantId: data.tenantId,
+        targetAmount: data.savingsDetailsInput.targetAmount ?? null,
+        targetDate: data.savingsDetailsInput.targetDate ?? null,
+        lockPeriodEnd: data.savingsDetailsInput.lockPeriodEnd ?? null,
+        withdrawalCountThisMonth:
+          data.savingsDetailsInput.withdrawalCountThisMonth ?? 0,
+        ...(data.savingsDetailsInput.feeIncomeGlAccountId !== undefined && {
+          feeIncomeGlAccountId: data.savingsDetailsInput.feeIncomeGlAccountId,
+        }),
+      });
     }
 
     if (data.productType === AccountProductType.Loan && data.loanDetailsInput) {
-      [createdLoanDetails] = await dbClient
-        .insert(LoanDetails)
-        .values({
-          ...data.loanDetailsInput,
-          accountId: account.id,
-          tenantId: data.tenantId,
-        })
-        .returning();
+      createdLoanDetails = await this.accountRepo.createLoanDetails({
+        ...data.loanDetailsInput,
+        accountId: account.id,
+        tenantId: data.tenantId,
+      });
     }
 
     return {
@@ -1101,7 +1102,7 @@ export class GAccountService {
             approvedBy: string;
           };
     },
-    db: DbClient,
+    tx?: DBTransaction,
   ) {
     const { account, patch } = params;
     const now = new Date();
@@ -1128,40 +1129,32 @@ export class GAccountService {
         ? (patch?.activationDate ?? now)
         : account.activationDate;
 
-    let updatedAccount: typeof Accounts.$inferSelect | undefined;
-
-    try {
-      [updatedAccount] = await db
-        .update(Accounts)
-        .set({
-          ...(patch.accountName !== undefined && {
-            accountName: patch.accountName,
-          }),
-          ...(patch.status !== undefined && { status: patch.status }),
-          ...(patch.postNoDebit !== undefined && {
-            postNoDebit: patch.postNoDebit,
-          }),
-          ...(patch.postNoCredit !== undefined && {
-            postNoCredit: patch.postNoCredit,
-          }),
-          ...(patch.reference !== undefined && { reference: patch.reference }),
-          restrictionReason: nextRestrictionReason,
-          activationDate,
-          ...(nextStatus === AccountStatus.Active &&
-            patch.approvedBy && { approvedBy: patch.approvedBy }),
-          updatedAt: now,
-        })
-        .where(
-          and(
-            eq(Accounts.id, account.id),
-            eq(Accounts.tenantId, account.tenantId),
-            isNull(Accounts.deletedAt),
-          ),
-        )
-        .returning();
-    } catch (error) {
-      return throwAccountPgError(error, params.patch, { layer: 'LIB' });
-    }
+    const updatedAccount = await this.accountRepo.update(
+      and(
+        eq(Accounts.id, account.id),
+        eq(Accounts.tenantId, account.tenantId),
+        isNull(Accounts.deletedAt),
+      )!,
+      {
+        ...(patch.accountName !== undefined && {
+          accountName: patch.accountName,
+        }),
+        ...(patch.status !== undefined && { status: patch.status }),
+        ...(patch.postNoDebit !== undefined && {
+          postNoDebit: patch.postNoDebit,
+        }),
+        ...(patch.postNoCredit !== undefined && {
+          postNoCredit: patch.postNoCredit,
+        }),
+        ...(patch.reference !== undefined && { reference: patch.reference }),
+        restrictionReason: nextRestrictionReason,
+        activationDate,
+        ...(nextStatus === AccountStatus.Active &&
+          patch.approvedBy && { approvedBy: patch.approvedBy }),
+        updatedAt: now,
+      },
+      tx,
+    );
 
     if (!updatedAccount) {
       this.throwError({
@@ -1186,7 +1179,7 @@ export class GAccountService {
       value: unknown;
       extraPayload?: Record<string, unknown>;
     },
-    tx: DbClient,
+    tx: DBClient,
   ) {
     const updatedAccountMeta = await this.gMiscService.upsertLoopEntry(
       {

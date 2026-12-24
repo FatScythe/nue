@@ -1,10 +1,10 @@
 import { Injectable } from '@nestjs/common';
 
 import { plainToInstance } from 'class-transformer';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import moment from 'moment';
 
-import { Accounts, LienRepository } from '@libs/database';
+import { AccountRepository, Accounts, LienRepository } from '@libs/database';
 import {
   ApiReqUser,
   Calculator,
@@ -34,6 +34,7 @@ export class LienService {
 
   constructor(
     private readonly lienRepo: LienRepository,
+    private readonly accountRepo: AccountRepository,
     private readonly gLienService: GLienService,
     private readonly gOfficeService: GOfficeService,
     private readonly backgroundProcess: BackgroundProcess,
@@ -58,22 +59,18 @@ export class LienService {
         userOfficeId: userOfficeId,
         tenantId,
       },
-      this.db,
       false,
     );
 
-    const { data, meta } = await this.gLienService.getAllLien(
-      {
-        tenantId: user.tenantId!,
-        page: query.page,
-        limit: query.limit,
-        accountId: query.accountId,
-        officeId,
-        status: query.status,
-        reference: query.reference,
-      },
-      this.db,
-    );
+    const { data, meta } = await this.gLienService.getAllLien({
+      tenantId: user.tenantId!,
+      page: query.page,
+      limit: query.limit,
+      accountId: query.accountId,
+      officeId,
+      status: query.status,
+      reference: query.reference,
+    });
 
     return {
       data: plainToInstance(LienItemRespDto, data),
@@ -91,18 +88,15 @@ export class LienService {
     user: ApiReqUser;
   }) {
     const officeId = user.officeId;
+    const tenantId = user.tenantId!;
 
-    const [account] = await this.db
-      .select({ officeId: Accounts.officeId, lienAmount: Accounts.lienAmount })
-      .from(Accounts)
-      .where(
-        and(
-          eq(Accounts.id, accountId),
-          eq(Accounts.tenantId, user.tenantId!),
-          isNull(Accounts.deletedAt),
-        ),
-      )
-      .limit(1);
+    const account = await this.accountRepo.findOne({
+      selectFn: (account) => ({
+        officeId: account.officeId,
+        lienAmount: account.lienAmount,
+      }),
+      where: and(eq(Accounts.id, accountId), eq(Accounts.tenantId, tenantId!)),
+    });
 
     if (!account) {
       throwNotFound('account not found');
@@ -114,17 +108,14 @@ export class LienService {
       );
     }
 
-    const { data: liens, meta } = await this.gLienService.getAccountLien(
-      {
-        tenantId: user.tenantId!,
-        accountId,
-        page: query.page,
-        limit: query.limit,
-        status: query.status,
-        reference: query.reference,
-      },
-      this.db,
-    );
+    const { data: liens, meta } = await this.gLienService.getAccountLien({
+      tenantId: user.tenantId!,
+      accountId,
+      page: query.page,
+      limit: query.limit,
+      status: query.status,
+      reference: query.reference,
+    });
 
     return plainToInstance(PaginatedLiensRespDto, {
       data: {
@@ -136,14 +127,11 @@ export class LienService {
   }
 
   async getSingleLien(lienId: string, user: ApiReqUser) {
-    const lien = await this.gLienService.getSingleLien(
-      {
-        lienId,
-        tenantId: user.tenantId!,
-        officeId: user.officeId,
-      },
-      this.db,
-    );
+    const lien = await this.gLienService.getSingleLien({
+      lienId,
+      tenantId: user.tenantId!,
+      officeId: user.officeId,
+    });
 
     return {
       data: plainToInstance(LienItemRespDto, lien),
@@ -151,20 +139,17 @@ export class LienService {
   }
 
   async placeLien(dto: PlaceLienDto, user: ApiReqUser) {
-    const lien = await this.gLienService.placeLien(
-      {
-        tenantId: user.tenantId!,
-        userId: user.id,
-        officeId: user.officeId,
-        accountId: dto.accountId,
-        amountMajor: dto.amount,
-        reason: dto.reason,
-        reference: dto.reference,
-        expiresAt: dto.expiresAt,
-        approvedBy: user.id,
-      },
-      this.db,
-    );
+    const lien = await this.gLienService.placeLien({
+      tenantId: user.tenantId!,
+      userId: user.id,
+      officeId: user.officeId,
+      accountId: dto.accountId,
+      amountMajor: dto.amount,
+      reason: dto.reason,
+      reference: dto.reference,
+      expiresAt: dto.expiresAt,
+      approvedBy: user.id,
+    });
 
     const MAX_EXPIRATION_HOURS = LIEN_EXPIRATION_SWEEP_HOURS;
     if (lien.expiresAt) {
@@ -196,15 +181,12 @@ export class LienService {
   }
 
   async releaseLien(lienId: string, user: ApiReqUser) {
-    const released = await this.gLienService.releaseLien(
-      {
-        lienId,
-        tenantId: user.tenantId!,
-        userId: user.id,
-        officeId: user.officeId,
-      },
-      this.db,
-    );
+    const released = await this.gLienService.releaseLien({
+      lienId,
+      tenantId: user.tenantId!,
+      userId: user.id,
+      officeId: user.officeId,
+    });
 
     return {
       message: 'lien released and funds unlocked',

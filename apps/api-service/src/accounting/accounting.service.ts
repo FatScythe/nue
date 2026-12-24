@@ -1,11 +1,11 @@
 import { Injectable } from '@nestjs/common';
 
 import { plainToInstance } from 'class-transformer';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 
 import {
   AccountProducts,
-  DbClient,
+  DBTransaction,
   GeneralLedgerRepository,
   GeneralLedgers,
   GlStatus,
@@ -56,7 +56,6 @@ export class AccountingService {
         where: and(
           eq(GeneralLedgers.code, dto.parentGlCode),
           eq(GeneralLedgers.tenantId, tenantId!),
-          isNull(GeneralLedgers.deletedAt),
         ),
       });
 
@@ -191,7 +190,6 @@ export class AccountingService {
             ? eq(GeneralLedgers.id, dto.parentGlId)
             : eq(GeneralLedgers.code, dto.parentGlCode!),
           eq(GeneralLedgers.tenantId, tenantId),
-          isNull(GeneralLedgers.deletedAt),
         ),
       });
 
@@ -251,14 +249,14 @@ export class AccountingService {
         typeof LoanDetails.$inferSelect | typeof SavingsDetails.$inferSelect
       >;
     },
-    dbTrnx?: DbClient,
+    dbTrnx?: DBTransaction,
   ) {
     const response = await this.gLedgerService.postMultiLegTransfer(
       payload,
       context,
-      dbTrnx ?? this.db,
       this.redisService,
       this.idempotencyService,
+      dbTrnx,
     );
 
     return response;

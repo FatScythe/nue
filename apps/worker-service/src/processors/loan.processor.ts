@@ -177,14 +177,16 @@ export class LoanProcessor extends BaseWorkerHost {
 
       // resolve loan product & detail overrides via GAccountService...
       const { product: loanProduct, loanDetails: resolvedLoanDetail } =
-        await this.gAccountService.resolveAccountDetailsWithConfig({
-          accountId,
-          tenantId,
-          account: accountDetail,
-          accountDetails: loanDetail,
-          officeId: accountDetail.officeId,
+        await this.gAccountService.resolveAccountDetailsWithConfig(
+          {
+            accountId,
+            tenantId,
+            account: accountDetail,
+            accountDetails: loanDetail,
+            officeId: accountDetail.officeId,
+          },
           tx,
-        });
+        );
 
       const effectiveLoanDetail = resolvedLoanDetail ?? loanDetail;
 
@@ -257,13 +259,15 @@ export class LoanProcessor extends BaseWorkerHost {
         product: repaymentProduct,
         savingsDetails: repaymentSavingsDetails,
         loanDetails: repaymentLoanDetails,
-      } = await this.gAccountService.resolveAccountDetailsWithConfig({
-        accountId: repaymentAccount.id,
-        tenantId,
-        account: repaymentAccount,
-        officeId: repaymentAccount.officeId,
+      } = await this.gAccountService.resolveAccountDetailsWithConfig(
+        {
+          accountId: repaymentAccount.id,
+          tenantId,
+          account: repaymentAccount,
+          officeId: repaymentAccount.officeId,
+        },
         tx,
-      });
+      );
 
       // check repayment account PND and active status guards...
       if (
@@ -331,8 +335,8 @@ export class LoanProcessor extends BaseWorkerHost {
           account: repaymentAccount,
           product: repaymentProduct,
           accountDetails: repaymentSavingsDetails ?? repaymentLoanDetails,
-          tx,
         },
+        tx,
       );
 
       let totalCollectedFromAccount = '0';
@@ -514,9 +518,9 @@ export class LoanProcessor extends BaseWorkerHost {
               ...(repaymentLoanDetails ? [repaymentLoanDetails] : []),
             ],
           },
-          tx,
           this.redisService,
           null,
+          tx,
         );
 
         await tx.insert(Transactions).values({

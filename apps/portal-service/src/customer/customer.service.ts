@@ -1,9 +1,10 @@
 import { Injectable } from '@nestjs/common';
 
-import { and, eq, ilike, isNull, or, SQL } from 'drizzle-orm';
+import { and, desc, eq, ilike, or, SQL } from 'drizzle-orm';
 import moment from 'moment';
 
 import {
+  AccountProductRepository,
   AccountProducts,
   AccountProductStatus,
   AccountProductType,
@@ -13,6 +14,7 @@ import {
   Customers,
   CustomerStatus,
   CustomerType,
+  GeneralLedgerRepository,
   GeneralLedgers,
   GlStatus,
   Users,
@@ -41,6 +43,8 @@ import {
 export class CustomerService {
   constructor(
     private readonly customerRepo: CustomerRepository,
+    private readonly glRepo: GeneralLedgerRepository,
+    private readonly accountProductRepo: AccountProductRepository,
     private readonly gCustomerService: GCustomerService,
     private readonly gAccountService: GAccountService,
     private readonly accountingService: AccountingService,
@@ -117,21 +121,20 @@ export class CustomerService {
         let cashGlId: string | null = null;
 
         if (dto.cashGlCode) {
-          const [glAccount] = await txClient
-            .select({
-              id: GeneralLedgers.id,
-              code: GeneralLedgers.code,
-              status: GeneralLedgers.status,
-            })
-            .from(GeneralLedgers)
-            .where(
-              and(
+          const glAccount = await this.glRepo.findOne(
+            {
+              selectFn: (table) => ({
+                id: table.id,
+                code: table.code,
+                status: table.status,
+              }),
+              where: and(
                 eq(GeneralLedgers.code, dto.cashGlCode),
                 eq(GeneralLedgers.tenantId, tenantId),
-                isNull(GeneralLedgers.deletedAt),
               ),
-            )
-            .limit(1);
+            },
+            tx,
+          );
 
           if (!glAccount) {
             throwBadRequest('Invalid opening balance gl code', 'CC001', {
@@ -146,16 +149,15 @@ export class CustomerService {
           cashGlId = glAccount.id;
         }
 
-        const [savingsProduct] = await txClient
-          .select()
-          .from(AccountProducts)
-          .where(
-            and(
+        const savingsProduct = await this.accountProductRepo.findOne(
+          {
+            where: and(
               eq(AccountProducts.id, dto.savingsAccountProductId),
               eq(AccountProducts.tenantId, tenantId),
             ),
-          )
-          .limit(1);
+          },
+          tx,
+        );
 
         if (!savingsProduct) {
           throwBadRequest('Invalid account product id', 'CC003');
@@ -261,7 +263,7 @@ export class CustomerService {
                 ? { accountDetails: resolvedDetails }
                 : {}),
             },
-            dbClient,
+            tx,
           );
         }
 
@@ -291,10 +293,7 @@ export class CustomerService {
     const limit = dto.limit ?? 10;
     const offset = (page - 1) * limit;
 
-    const conditions: (SQL | undefined)[] = [
-      eq(Customers.tenantId, tenantId),
-      isNull(Customers.deletedAt),
-    ];
+    const conditions: (SQL | undefined)[] = [eq(Customers.tenantId, tenantId)];
 
     if (dto.type) {
       conditions.push(eq(Customers.type, dto.type));
@@ -319,27 +318,26 @@ export class CustomerService {
 
     const whereClause = and(...conditions);
 
-    const rows = await this.db
-      .select({
-        id: Customers.id,
-        emailAddress: Customers.emailAddress,
-        firstName: Customers.firstName,
-        lastName: Customers.lastName,
-        middleName: Customers.middleName,
-        businessName: Customers.businessName,
-        phoneNumber: Customers.phoneNumber,
-        type: Customers.type,
-        tier: Customers.tier,
-        status: Customers.status,
-        officeId: Customers.officeId,
-        createdAt: Customers.createdAt,
-      })
-      .from(Customers)
-      .where(whereClause)
-      .limit(limit)
-      .offset(offset);
-
-    const totalCount = await this.customerRepo.count(whereClause);
+    const [rows, totalCount] = await this.customerRepo.findAndCount({
+      where: whereClause,
+      selectFn: (table) => ({
+        id: table.id,
+        emailAddress: table.emailAddress,
+        firstName: table.firstName,
+        lastName: table.lastName,
+        middleName: table.middleName,
+        businessName: table.businessName,
+        phoneNumber: table.phoneNumber,
+        type: table.type,
+        tier: table.tier,
+        status: table.status,
+        officeId: table.officeId,
+        createdAt: table.createdAt,
+      }),
+      limit,
+      offset,
+      orderBy: desc(Customers.createdAt),
+    });
 
     const data = rows.map((customer) => ({
       ...customer,
@@ -361,43 +359,40 @@ export class CustomerService {
   async getSingleCustomer(customerId: string, user: PortalReqUser) {
     const tenantId = user.tenantId!;
 
-    const [customer] = await this.db
-      .select({
-        id: Customers.id,
-        emailAddress: Customers.emailAddress,
-        firstName: Customers.firstName,
-        lastName: Customers.lastName,
-        middleName: Customers.middleName,
-        dateOfBirth: Customers.dateOfBirth,
-        businessName: Customers.businessName,
-        dateOfIncorporation: Customers.dateOfIncorporation,
-        phoneNumber: Customers.phoneNumber,
-        type: Customers.type,
-        tier: Customers.tier,
-        status: Customers.status,
-        street: Customers.street,
-        city: Customers.city,
-        state: Customers.state,
-        country: Customers.country,
-        metadata: Customers.metadata,
-        createdAt: Customers.createdAt,
+    const customer = await this.customerRepo.findOne({
+      selectFn: (table) => ({
+        id: table.id,
+        emailAddress: table.emailAddress,
+        firstName: table.firstName,
+        lastName: table.lastName,
+        middleName: table.middleName,
+        dateOfBirth: table.dateOfBirth,
+        businessName: table.businessName,
+        dateOfIncorporation: table.dateOfIncorporation,
+        phoneNumber: table.phoneNumber,
+        type: table.type,
+        tier: table.tier,
+        status: table.status,
+        street: table.street,
+        city: table.city,
+        state: table.state,
+        country: table.country,
+        metadata: table.metadata,
+        createdAt: table.createdAt,
         createdBy: {
           id: Users.id,
           firstName: Users.firstName,
           lastName: Users.lastName,
           emailAddress: Users.emailAddress,
         },
-      })
-      .from(Customers)
-      .leftJoin(Users, eq(Customers.createdBy, Users.id))
-      .where(
-        and(
-          eq(Customers.id, customerId),
-          eq(Customers.tenantId, tenantId),
-          isNull(Customers.deletedAt),
-        ),
-      )
-      .limit(1);
+      }),
+      where: and(
+        eq(Customers.id, customerId),
+        eq(Customers.tenantId, tenantId),
+      ),
+      joinFn: (query) =>
+        query.leftJoin(Users, eq(Customers.createdBy, Users.id)),
+    });
 
     if (!customer) {
       throwNotFound('Customer not found', 'GSC001', { customerId });
@@ -422,15 +417,12 @@ export class CustomerService {
   async activateCustomer(customerId: string, user: PortalReqUser) {
     const tenantId = user.tenantId!;
 
-    await this.gCustomerService.activateCustomerRecord(
-      {
-        customerId,
-        tenantId,
-        approvedBy: user.sub,
-        officeId: user.officeId,
-      },
-      this.db,
-    );
+    await this.gCustomerService.activateCustomerRecord({
+      customerId,
+      tenantId,
+      approvedBy: user.sub,
+      officeId: user.officeId,
+    });
 
     return {
       message: 'Customer activated successfully',
@@ -448,15 +440,12 @@ export class CustomerService {
   }) {
     const tenantId = user.tenantId!;
 
-    await this.gCustomerService.updateCustomerRecord(
-      {
-        customerId,
-        tenantId,
-        officeId: user.officeId,
-        ...dto,
-      },
-      this.db,
-    );
+    await this.gCustomerService.updateCustomerRecord({
+      customerId,
+      tenantId,
+      officeId: user.officeId,
+      ...dto,
+    });
 
     return {
       message: 'Customer updated successfully',

@@ -1,17 +1,20 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 
-import { and, eq, inArray, isNull } from 'drizzle-orm';
-import { NodePgDatabase } from 'drizzle-orm/node-postgres';
+import { and, eq, inArray } from 'drizzle-orm';
 
 import {
-  DbClient,
+  DBTransaction,
+  OfficeRepository,
   Offices,
   RedisService,
+  UserOfficeRepository,
   UserOffices,
+  UserRepository,
   Users,
 } from '@libs/database';
-import * as schema from '@libs/database/drizzle/schemas';
-import { CoreException, isDefined } from '@libs/common';
+import { isDefined } from '@libs/common';
+
+import { throwLibModuleError } from '../utils';
 
 export type TenantOfficeItem = typeof Offices.$inferSelect;
 
@@ -20,7 +23,11 @@ export class GOfficeService {
   // Default cache TTL: 1 hour
   private readonly defaultTtlSeconds = 60 * 60;
 
-  constructor() {}
+  constructor(
+    private readonly officeRepo: OfficeRepository,
+    private readonly userRepo: UserRepository,
+    private readonly userOfficeRepo: UserOfficeRepository,
+  ) {}
 
   // centralize CoreException construction with fixed layer/module metadata...
   private throwError(data: {
@@ -29,13 +36,17 @@ export class GOfficeService {
     httpStatus?: HttpStatus;
     details?: Record<string, unknown>;
   }): never {
-    const { message, code, httpStatus, details } = data;
-    throw new CoreException({
-      code: code ?? 'GOS',
+    const {
       message,
-      layer: 'LIB',
+      code = 'GOS',
+      httpStatus = HttpStatus.BAD_REQUEST,
+      details,
+    } = data;
+    return throwLibModuleError({
+      code,
+      message,
       module: 'OFFICE',
-      httpStatus: httpStatus ?? HttpStatus.BAD_REQUEST,
+      httpStatus,
       details,
     });
   }
@@ -63,10 +74,16 @@ export class GOfficeService {
    * Falls back to DB on cache miss and populates the hash with TTL.
    */
   async getTenantOffices(
-    tenantId: number,
-    db: DbClient,
-    redisService: RedisService | null,
-    ttlSeconds: number = this.defaultTtlSeconds,
+    {
+      tenantId,
+      redisService = null,
+      ttlSeconds = this.defaultTtlSeconds,
+    }: {
+      tenantId: number;
+      redisService: RedisService | null;
+      ttlSeconds?: number;
+    },
+    tx?: DBTransaction,
   ) {
     const hashKey = this.getTenantOfficesHashKey(tenantId);
     const officesMap = new Map<number, TenantOfficeItem>();
@@ -84,11 +101,10 @@ export class GOfficeService {
       }
     }
 
-    const dbClient = db as unknown as NodePgDatabase<typeof schema>;
-    const rows = await dbClient
-      .select()
-      .from(Offices)
-      .where(and(eq(Offices.tenantId, tenantId), isNull(Offices.deletedAt)));
+    const rows = await this.officeRepo.findAll(
+      { where: eq(Offices.tenantId, tenantId) },
+      tx,
+    );
 
     for (const row of rows) {
       officesMap.set(row.id, row);
@@ -113,11 +129,18 @@ export class GOfficeService {
    * Falls back to DB and caches the office in the hash if found.
    */
   async getTenantOfficeById(
-    tenantId: number,
-    officeId: number,
-    db: DbClient,
-    redisService: RedisService | null,
-    ttlSeconds: number = this.defaultTtlSeconds,
+    {
+      tenantId,
+      officeId,
+      redisService = null,
+      ttlSeconds = this.defaultTtlSeconds,
+    }: {
+      tenantId: number;
+      officeId: number;
+      redisService: RedisService | null;
+      ttlSeconds?: number;
+    },
+    tx?: DBTransaction,
   ): Promise<TenantOfficeItem | null> {
     const hashKey = this.getTenantOfficesHashKey(tenantId);
     const fieldKey = String(officeId);
@@ -129,18 +152,10 @@ export class GOfficeService {
       }
     }
 
-    const dbClient = db as unknown as NodePgDatabase<typeof schema>;
-    const [foundOffice] = await dbClient
-      .select()
-      .from(Offices)
-      .where(
-        and(
-          eq(Offices.id, officeId),
-          eq(Offices.tenantId, tenantId),
-          isNull(Offices.deletedAt),
-        ),
-      )
-      .limit(1);
+    const foundOffice = await this.officeRepo.findOne(
+      { where: and(eq(Offices.id, officeId), eq(Offices.tenantId, tenantId)) },
+      tx,
+    );
 
     if (!foundOffice) {
       return null;
@@ -165,16 +180,25 @@ export class GOfficeService {
    * Fetches the active top-level head office for a tenant, checking cache first.
    */
   async getTenantHeadOffice(
-    tenantId: number,
-    db: DbClient,
-    redisService: RedisService | null,
-    ttlSeconds: number = this.defaultTtlSeconds,
+    {
+      tenantId,
+      redisService = null,
+      ttlSeconds = this.defaultTtlSeconds,
+    }: {
+      tenantId: number;
+      redisService: RedisService | null;
+      ttlSeconds?: number;
+    },
+    tx?: DBTransaction,
   ): Promise<TenantOfficeItem | null> {
     const officesMap = await this.getTenantOffices(
-      tenantId,
-      db,
-      redisService,
-      ttlSeconds,
+      {
+        tenantId,
+
+        redisService,
+        ttlSeconds,
+      },
+      tx,
     );
 
     for (const office of officesMap.values()) {
@@ -214,12 +238,17 @@ export class GOfficeService {
   /**
    * Upserts a single office into the tenant Redis Hash and refreshes TTL.
    */
-  async upsertTenantOfficeInCache(
-    tenantId: number,
-    office: TenantOfficeItem,
-    redisService: RedisService | null,
-    ttlSeconds: number = this.defaultTtlSeconds,
-  ): Promise<void> {
+  async upsertTenantOfficeInCache({
+    tenantId,
+    office,
+    redisService = null,
+    ttlSeconds = this.defaultTtlSeconds,
+  }: {
+    tenantId: number;
+    office: TenantOfficeItem;
+    redisService: RedisService | null;
+    ttlSeconds?: number;
+  }): Promise<void> {
     if (!redisService) return;
     const hashKey = this.getTenantOfficesHashKey(tenantId);
     await redisService.hset(
@@ -247,10 +276,16 @@ export class GOfficeService {
    * Clears and refreshes the cached tenant office hash from the database.
    */
   async updateTenantOfficeCache(
-    tenantId: number,
-    db: DbClient,
-    redisService: RedisService | null,
-    ttlSeconds: number = this.defaultTtlSeconds,
+    {
+      tenantId,
+      redisService = null,
+      ttlSeconds = this.defaultTtlSeconds,
+    }: {
+      tenantId: number;
+      redisService: RedisService | null;
+      ttlSeconds?: number;
+    },
+    tx?: DBTransaction,
   ) {
     const hashKey = this.getTenantOfficesHashKey(tenantId);
 
@@ -258,7 +293,7 @@ export class GOfficeService {
       await redisService.delete(hashKey);
     }
 
-    return this.getTenantOffices(tenantId, db, redisService, ttlSeconds);
+    return this.getTenantOffices({ tenantId, redisService, ttlSeconds }, tx);
   }
 
   resolveOfficeName(
@@ -277,7 +312,7 @@ export class GOfficeService {
       userId: string;
       targetOfficeIds: number[];
     },
-    db: DbClient,
+    tx?: DBTransaction,
   ): Promise<void> {
     const { tenantId, targetOfficeIds, userId } = data;
 
@@ -285,21 +320,21 @@ export class GOfficeService {
       return;
     }
 
-    const dbClient = db as unknown as NodePgDatabase<typeof schema>;
-
-    const [dbAdmin] = await dbClient
-      .select({
-        id: Users.id,
-        tenantId: Users.tenantId,
-        officeId: Users.tenantId,
-      })
-      .from(Users)
-      .where(and(eq(Users.id, userId), isNull(Users.deletedAt)))
-      .limit(1);
+    const dbAdmin = await this.userRepo.findOne(
+      {
+        selectFn: (table) => ({
+          id: table.id,
+          tenantId: table.tenantId,
+          officeId: table.tenantId,
+        }),
+        where: eq(Users.id, userId),
+      },
+      tx,
+    );
 
     if (!dbAdmin || dbAdmin.tenantId !== tenantId) {
       this.throwError({
-        message: 'admin user not found in tenant context',
+        message: 'user not found in organization',
         code: 'AAMO01',
         httpStatus: HttpStatus.UNAUTHORIZED,
       });
@@ -311,17 +346,17 @@ export class GOfficeService {
     }
 
     // branch-scoped admin must have active UserOffices access to every target officeId...
-    const assignedRows = await dbClient
-      .select({ officeId: UserOffices.officeId })
-      .from(UserOffices)
-      .where(
-        and(
+    const assignedRows = await this.userOfficeRepo.findAll(
+      {
+        selectFn: (table) => ({ officeId: table.officeId }),
+        where: and(
           eq(UserOffices.tenantId, tenantId),
           eq(UserOffices.userId, userId),
           inArray(UserOffices.officeId, targetOfficeIds),
-          isNull(UserOffices.deletedAt),
         ),
-      );
+      },
+      tx,
+    );
 
     const permittedOfficeIds = new Set(assignedRows.map((r) => r.officeId));
     const unauthorizedOfficeIds = targetOfficeIds.filter(
@@ -340,22 +375,19 @@ export class GOfficeService {
   }
 
   private async resolveHeadOfficeId(
-    dbClient: DbClient,
     tenantId: number,
+    tx?: DBTransaction,
   ): Promise<number> {
-    const db = dbClient as unknown as NodePgDatabase<typeof schema>;
-
-    const [headOffice] = await db
-      .select({ id: Offices.id })
-      .from(Offices)
-      .where(
-        and(
+    const headOffice = await this.officeRepo.findOne(
+      {
+        selectFn: (table) => ({ id: table.id }),
+        where: and(
           eq(Offices.tenantId, tenantId),
           eq(Offices.isHeadOffice, true),
-          isNull(Offices.deletedAt),
         ),
-      )
-      .limit(1);
+      },
+      tx,
+    );
 
     if (!headOffice) {
       this.throwError({
@@ -376,10 +408,9 @@ export class GOfficeService {
       userId: string;
       tenantId: number;
     },
-    dbClient: DbClient,
     defaultToHeadOffice = false,
+    tx?: DBTransaction,
   ): Promise<number | null> {
-    const db = dbClient as unknown as NodePgDatabase<typeof schema>;
     const {
       requestedOfficeId = null,
       userOfficeId = null,
@@ -393,7 +424,7 @@ export class GOfficeService {
       }
 
       if (defaultToHeadOffice) {
-        return this.resolveHeadOfficeId(dbClient, tenantId);
+        return this.resolveHeadOfficeId(tenantId, tx);
       }
 
       return null;
@@ -408,17 +439,16 @@ export class GOfficeService {
       return requestedOfficeId;
     }
 
-    const [office] = await db
-      .select({ id: Offices.id })
-      .from(Offices)
-      .where(
-        and(
+    const office = await this.officeRepo.findOne(
+      {
+        selectFn: (table) => ({ id: table.id }),
+        where: and(
           eq(Offices.id, requestedOfficeId),
           eq(Offices.tenantId, tenantId),
-          isNull(Offices.deletedAt),
         ),
-      )
-      .limit(1);
+      },
+      tx,
+    );
 
     if (!office) {
       this.throwError({
@@ -435,7 +465,7 @@ export class GOfficeService {
         userId,
         targetOfficeIds: [requestedOfficeId],
       },
-      dbClient,
+      tx,
     );
 
     return office.id;

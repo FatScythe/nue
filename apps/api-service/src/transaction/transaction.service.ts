@@ -2,11 +2,13 @@ import { Injectable } from '@nestjs/common';
 
 import { plainToInstance } from 'class-transformer';
 import { isUUID, length } from 'class-validator';
-import { and, desc, eq, ilike, isNull, or } from 'drizzle-orm';
+import { and, desc, eq, ilike, or } from 'drizzle-orm';
 
 import {
   AccountProductType,
+  AccountRepository,
   Accounts,
+  GeneralLedgerRepository,
   GeneralLedgers,
   GlStatus,
   LoanDetails,
@@ -51,6 +53,8 @@ export class TransactionService {
 
   constructor(
     private readonly transactionRepo: TransactionRepository,
+    private readonly accountRepo: AccountRepository,
+    private readonly glRepo: GeneralLedgerRepository,
     private readonly calc: Calculator,
     private readonly accountingService: AccountingService,
     private readonly gAccountService: GAccountService,
@@ -77,16 +81,10 @@ export class TransactionService {
     const limit = Number(query?.limit ?? '10');
     const offset = (page - 1) * limit;
 
-    const [account] = await this.db
-      .select({ officeId: Accounts.officeId })
-      .from(Accounts)
-      .where(
-        and(
-          eq(Accounts.id, accountId),
-          eq(Accounts.tenantId, tenantId),
-          isNull(Accounts.deletedAt),
-        ),
-      );
+    const account = await this.accountRepo.findOne({
+      where: and(eq(Accounts.id, accountId), eq(Accounts.tenantId, tenantId)),
+      selectFn: (account) => ({ officeId: account.officeId }),
+    });
 
     if (!account) {
       throwInvalidAccount();
@@ -107,7 +105,6 @@ export class TransactionService {
         eq(Transactions.senderAccountId, accountId),
         eq(Transactions.receiverAccountId, accountId),
       ),
-      isNull(Transactions.deletedAt),
     ];
 
     const narration = query?.narration?.trim();
@@ -167,7 +164,7 @@ export class TransactionService {
             userId,
             targetOfficeIds: [queryOfficeId],
           },
-          this.db,
+          undefined,
         );
       } catch (error) {
         if (error instanceof CoreException) {
@@ -208,17 +205,13 @@ export class TransactionService {
         );
       }
 
-      const [account] = await this.db
-        .select({ id: Accounts.id })
-        .from(Accounts)
-        .where(
-          and(
-            eq(Accounts.accountNumber, rawAccountNumber),
-            eq(Accounts.tenantId, tenantId),
-            isNull(Accounts.deletedAt),
-          ),
-        )
-        .limit(1);
+      const account = await this.accountRepo.findOne({
+        selectFn: (account) => ({ id: account.id }),
+        where: and(
+          eq(Accounts.accountNumber, rawAccountNumber),
+          eq(Accounts.tenantId, tenantId),
+        ),
+      });
 
       if (!account?.id) {
         return plainToInstance(
@@ -230,10 +223,7 @@ export class TransactionService {
       resolvedAccountId = account.id;
     }
 
-    const whereClause = [
-      eq(Transactions.tenantId, tenantId),
-      isNull(Transactions.deletedAt),
-    ];
+    const whereClause = [eq(Transactions.tenantId, tenantId)];
 
     if (resolvedAccountId) {
       whereClause.push(
@@ -305,16 +295,12 @@ export class TransactionService {
       });
     }
 
-    const [senderAcc] = await this.db
-      .select()
-      .from(Accounts)
-      .where(
-        and(
-          eq(Accounts.id, dto.senderAccountId),
-          eq(Accounts.tenantId, tenantId!),
-        ),
-      )
-      .limit(1);
+    const senderAcc = await this.accountRepo.findOne({
+      where: and(
+        eq(Accounts.id, dto.senderAccountId),
+        eq(Accounts.tenantId, tenantId!),
+      ),
+    });
 
     // balance pre-check against total deduction (transfer amount + fee)
     const feeAmountMajor = dto.fee || '0';
@@ -340,34 +326,28 @@ export class TransactionService {
 
     // conditionally query details table ONLY if a fee is applied
     let feeGlId;
+    let loanDetail: typeof LoanDetails.$inferSelect | null = null;
+    let savingsDetail: typeof SavingsDetails.$inferSelect | null = null;
 
     if (this.calc.isGreaterThan(feeAmountMajor, '0')) {
       if (senderAcc.type === AccountProductType.Savings) {
-        const [details] = await this.db
-          .select({ feeIncomeGlAccountId: SavingsDetails.feeIncomeGlAccountId })
-          .from(SavingsDetails)
-          .where(
-            and(
-              eq(SavingsDetails.accountId, senderAcc.id),
-              eq(SavingsDetails.tenantId, tenantId!),
-            ),
-          )
-          .limit(1);
+        savingsDetail = await this.accountRepo.findOneSavingsDetail({
+          where: and(
+            eq(SavingsDetails.accountId, senderAcc.id),
+            eq(SavingsDetails.tenantId, tenantId!),
+          ),
+        });
 
-        feeGlId = details?.feeIncomeGlAccountId;
+        feeGlId = savingsDetail?.feeIncomeGlAccountId;
       } else if (senderAcc.type === AccountProductType.Loan) {
-        const [details] = await this.db
-          .select({ feeIncomeGlAccountId: LoanDetails.feeIncomeGlAccountId })
-          .from(LoanDetails)
-          .where(
-            and(
-              eq(LoanDetails.accountId, senderAcc.id),
-              eq(LoanDetails.tenantId, tenantId!),
-            ),
-          )
-          .limit(1);
+        loanDetail = await await this.accountRepo.findOneLoanDetail({
+          where: and(
+            eq(LoanDetails.accountId, senderAcc.id),
+            eq(LoanDetails.tenantId, tenantId!),
+          ),
+        });
 
-        feeGlId = details?.feeIncomeGlAccountId;
+        feeGlId = loanDetail?.feeIncomeGlAccountId;
       }
 
       if (!feeGlId) {
@@ -398,6 +378,10 @@ export class TransactionService {
           requestPath,
           idempotencyKey,
           userId,
+          accountDetails: [
+            ...(loanDetail ? [loanDetail] : []),
+            ...(savingsDetail ? [savingsDetail] : []),
+          ],
         },
       );
 
@@ -426,22 +410,19 @@ export class TransactionService {
     const amountMajor = dto.amount;
 
     // validate target GL account existence and direct booking permission...
-    const [targetGl] = await this.db
-      .select({
-        id: GeneralLedgers.id,
-        code: GeneralLedgers.code,
-        name: GeneralLedgers.name,
-        status: GeneralLedgers.status,
-        allowDirectBooking: GeneralLedgers.allowDirectBooking,
-      })
-      .from(GeneralLedgers)
-      .where(
-        and(
-          eq(GeneralLedgers.code, dto.glAccountCode),
-          eq(GeneralLedgers.tenantId, tenantId!),
-        ),
-      )
-      .limit(1);
+    const targetGl = await this.glRepo.findOne({
+      selectFn: (table) => ({
+        id: table.id,
+        code: table.code,
+        name: table.name,
+        status: table.status,
+        allowDirectBooking: table.allowDirectBooking,
+      }),
+      where: and(
+        eq(GeneralLedgers.code, dto.glAccountCode),
+        eq(GeneralLedgers.tenantId, tenantId!),
+      ),
+    });
 
     if (!targetGl) {
       throwBadRequest('invalid target general ledger', {
@@ -461,24 +442,12 @@ export class TransactionService {
     }
 
     // retrieve customer account...
-    const [account] = await this.db
-      .select({
-        id: Accounts.id,
-        bookBalance: Accounts.bookBalance,
-        lienAmount: Accounts.lienAmount,
-        status: Accounts.status,
-        restrictionReason: Accounts.restrictionReason,
-        postNoCredit: Accounts.postNoCredit,
-        postNoDebit: Accounts.postNoDebit,
-        officeId: Accounts.officeId,
-        tenantId: Accounts.tenantId,
-        type: Accounts.type,
-      })
-      .from(Accounts)
-      .where(
-        and(eq(Accounts.id, dto.accountId), eq(Accounts.tenantId, tenantId!)),
-      )
-      .limit(1);
+    const account = await this.accountRepo.findOne({
+      where: and(
+        eq(Accounts.id, dto.accountId),
+        eq(Accounts.tenantId, tenantId!),
+      ),
+    });
 
     if (!account) {
       throwInvalidAccount(

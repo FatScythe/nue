@@ -129,7 +129,6 @@ export class KycService {
 
     const tiersMap = await this.gKycService.getTenantKycTiers(
       tenantId,
-      this.db,
       this.redisService,
     );
 
@@ -159,7 +158,6 @@ export class KycService {
 
     const usersMap = await this.gUserService.getTenantUsers(
       tenantId,
-      this.db,
       this.redisService,
     );
 
@@ -201,7 +199,6 @@ export class KycService {
     const tier = await this.gKycService.getTenantKycTierById(
       tenantId,
       tierId,
-      this.db,
       this.redisService,
     );
 
@@ -211,7 +208,6 @@ export class KycService {
 
     const usersMap = await this.gUserService.getTenantUsers(
       tenantId,
-      this.db,
       this.redisService,
     );
 
@@ -393,20 +389,16 @@ export class KycService {
         tenantId,
         targetTier: dto.targetTier,
         customer,
-        tx: this.db,
         redisService: this.redisService,
       });
     }
 
-    await this.gCustomerService.upgradeCustomerTier(
-      {
-        customer,
-        tenantId,
-        targetTier: dto.targetTier,
-        officeId: null, // TODO: user.officeId,
-      },
-      this.db,
-    );
+    await this.gCustomerService.upgradeCustomerTier({
+      customer,
+      tenantId,
+      targetTier: dto.targetTier,
+      officeId: user.officeId,
+    });
 
     return {
       message: `Customer upgraded to tier ${dto.targetTier}`,
@@ -422,15 +414,12 @@ export class KycService {
     dto: ChangeCustomerTierDto;
     user: PortalReqUser;
   }) {
-    await this.gCustomerService.downgradeCustomerTier(
-      {
-        customerId,
-        tenantId: user.tenantId!,
-        targetTier: dto.targetTier,
-        officeId: null, // TODO: user.officeId,
-      },
-      this.db,
-    );
+    await this.gCustomerService.downgradeCustomerTier({
+      customerId,
+      tenantId: user.tenantId!,
+      targetTier: dto.targetTier,
+      officeId: user.officeId,
+    });
 
     return {
       message: `Customer downgraded to tier ${dto.targetTier}`,

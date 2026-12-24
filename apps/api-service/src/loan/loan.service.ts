@@ -52,13 +52,14 @@ export class LoanService {
   async getSingleLoan(
     accountId: string,
     user: ApiReqUser,
+    tx?: DBTransaction,
   ): Promise<SingleLoanRespDto> {
     const data = await this.gLoanService.getSingleLoanData(
       {
         accountId,
         actor: this.toActor(user),
       },
-      this.db,
+      tx,
     );
 
     return plainToInstance(SingleLoanRespDto, data);
@@ -70,11 +71,11 @@ export class LoanService {
       tenantId,
       officeId,
     }: { accountId: string; tenantId: number; officeId: number | null },
-    db?: DBTransaction,
+    tx?: DBTransaction,
   ) {
     return this.gLoanService.getLoanAccountDetails(
       { accountId, tenantId, officeId },
-      db ?? this.db,
+      tx,
     );
   }
 
@@ -104,7 +105,7 @@ export class LoanService {
         dto,
         actor: this.toActor(user),
       },
-      this.db,
+      undefined,
     );
 
     return plainToInstance(GenericRespDto, {
@@ -127,7 +128,7 @@ export class LoanService {
         dto,
         actor: this.toActor(user),
       },
-      this.db,
+      undefined,
     );
 
     return plainToInstance(GenericRespDto, {
@@ -141,7 +142,7 @@ export class LoanService {
         accountId,
         actor: this.toActor(user),
       },
-      this.db,
+      undefined,
     );
 
     return plainToInstance(GenericRespDto, {
@@ -164,7 +165,7 @@ export class LoanService {
         dto,
         actor: this.toActor(user),
       },
-      this.db,
+      undefined,
     );
 
     return plainToInstance(GenericRespDto, {
@@ -192,7 +193,7 @@ export class LoanService {
         dto,
         actor,
       },
-      this.db,
+      undefined,
     );
 
     await this.db.transaction(async (tx) => {
@@ -208,7 +209,7 @@ export class LoanService {
         tx,
       );
 
-      await this.gLoanService.finalizeDisbursement(tx, prepared, actor.userId);
+      await this.gLoanService.finalizeDisbursement(prepared, actor.userId, tx);
     });
 
     return plainToInstance(GenericRespDto, {

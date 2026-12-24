@@ -1,12 +1,10 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 
 import { and, asc, eq, gte, isNull, sql } from 'drizzle-orm';
-import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import moment from 'moment';
 
-import { DbClient, RedisService } from '@libs/database';
+import { DBTransaction, KycTierRepository, RedisService } from '@libs/database';
 import { CustomerTier, CustomerType } from '@libs/database/drizzle/enums';
-import * as schema from '@libs/database/drizzle/schemas';
 import {
   Accounts,
   Customers,
@@ -14,13 +12,9 @@ import {
   KycTiers,
   Transactions,
 } from '@libs/database/drizzle/schemas';
-import {
-  Calculator,
-  CoreException,
-  isDefined,
-  isNumber,
-  toCamelCase,
-} from '@libs/common';
+import { Calculator, isDefined, isNumber, toCamelCase } from '@libs/common';
+
+import { throwLibModuleError } from '../utils';
 
 export interface CheckCustomerLimitsParams {
   tenantId: number;
@@ -41,7 +35,6 @@ export interface ValidateTierRequirementsInput {
     typeof Customers.$inferSelect,
     'type' | 'documents' | 'metadata'
   >;
-  tx: DbClient;
   redisService: RedisService | null;
 }
 
@@ -56,29 +49,33 @@ export const TIER_RANK: Record<CustomerTier, number> = {
 
 @Injectable()
 export class GKycService {
+  private readonly DP = 2;
+  // Default cache TTL: 1 hour
+  private readonly defaultTtlSeconds = 60 * 60;
+
+  constructor(private readonly kycRepo: KycTierRepository) {}
+
+  // centralize CoreException construction with fixed layer/module metadata...
   private throwError(data: {
-    code: string;
     message: string;
+    code?: string;
     httpStatus?: HttpStatus;
     details?: Record<string, unknown>;
   }): never {
     const {
-      code,
       message,
+      code = 'GKYC',
       httpStatus = HttpStatus.BAD_REQUEST,
       details,
     } = data;
-    throw new CoreException({
+    return throwLibModuleError({
       code,
       message,
-      layer: 'LIB',
       module: 'KYC',
       httpStatus,
       details,
     });
   }
-
-  private readonly DP = 2;
 
   /**
    * Validates a customer's active KYC tier limits (single, daily, monthly, max balance).
@@ -86,9 +83,9 @@ export class GKycService {
    */
   async checkCustomerLimits(
     params: CheckCustomerLimitsParams,
-    db: DbClient,
     redisService: RedisService | null,
     calc: Calculator,
+    tx?: DBTransaction,
   ): Promise<void> {
     const {
       tenantId,
@@ -104,7 +101,7 @@ export class GKycService {
 
     if (calc.isLessThanOrEqual(amountMinor, 0n)) return;
 
-    const dbClient = db;
+    const dbClient = tx ?? this.kycRepo.dbClient;
 
     const [customer] = await dbClient
       .select({
@@ -135,8 +132,8 @@ export class GKycService {
       tenantId,
       customer.tier,
       customer.type,
-      db,
       redisService,
+      tx,
     );
 
     if (!tierConfig || !tierConfig.isActive) return;
@@ -294,9 +291,6 @@ export class GKycService {
     }
   }
 
-  // Default cache TTL: 1 hour
-  private readonly defaultTtlSeconds = 60 * 60;
-
   private getTenantKycTiersHashKey(tenantId: number): string {
     return `tenant:${tenantId}:kyc-tiers:hash`;
   }
@@ -359,9 +353,9 @@ export class GKycService {
    */
   async getTenantKycTiers(
     tenantId: number,
-    db: DbClient,
     redisService: RedisService | null,
     ttlSeconds: number = this.defaultTtlSeconds,
+    tx?: DBTransaction,
   ) {
     const hashKey = this.getTenantKycTiersHashKey(tenantId);
     const tiersMap = new Map<string, TenantKycTierItem>();
@@ -378,12 +372,13 @@ export class GKycService {
       }
     }
 
-    const dbClient = db as unknown as NodePgDatabase<typeof schema>;
-    const rows = await dbClient
-      .select()
-      .from(KycTiers)
-      .where(and(eq(KycTiers.tenantId, tenantId), isNull(KycTiers.deletedAt)))
-      .orderBy(asc(KycTiers.tier));
+    const rows = await this.kycRepo.findAll(
+      {
+        where: eq(KycTiers.tenantId, tenantId),
+        orderBy: asc(KycTiers.tier),
+      },
+      tx,
+    );
 
     for (const row of rows) {
       tiersMap.set(row.id, row);
@@ -406,9 +401,9 @@ export class GKycService {
   async getTenantKycTierById(
     tenantId: number,
     tierId: string,
-    db: DbClient,
     redisService: RedisService | null,
     ttlSeconds: number = this.defaultTtlSeconds,
+    tx?: DBTransaction,
   ): Promise<TenantKycTierItem | null> {
     const hashKey = this.getTenantKycTiersHashKey(tenantId);
 
@@ -419,18 +414,12 @@ export class GKycService {
       }
     }
 
-    const dbClient = db as unknown as NodePgDatabase<typeof schema>;
-    const [foundTier] = await dbClient
-      .select()
-      .from(KycTiers)
-      .where(
-        and(
-          eq(KycTiers.id, tierId),
-          eq(KycTiers.tenantId, tenantId),
-          isNull(KycTiers.deletedAt),
-        ),
-      )
-      .limit(1);
+    const foundTier = await this.kycRepo.findOne(
+      {
+        where: and(eq(KycTiers.id, tierId), eq(KycTiers.tenantId, tenantId)),
+      },
+      tx,
+    );
 
     if (!foundTier) {
       return null;
@@ -455,15 +444,15 @@ export class GKycService {
     tenantId: number,
     tier: CustomerTier,
     customerType: CustomerType | null,
-    db: DbClient,
     redisService: RedisService | null,
+    tx?: DBTransaction,
     ttlSeconds: number = this.defaultTtlSeconds,
   ): Promise<TenantKycTierItem | null> {
     const tiersMap = await this.getTenantKycTiers(
       tenantId,
-      db,
       redisService,
       ttlSeconds,
+      tx,
     );
 
     for (const item of tiersMap.values()) {
@@ -512,9 +501,9 @@ export class GKycService {
    */
   async updateTenantKycTierCache(
     tenantId: number,
-    db: DbClient,
     redisService: RedisService | null,
     ttlSeconds: number = this.defaultTtlSeconds,
+    tx?: DBTransaction,
   ) {
     const hashKey = this.getTenantKycTiersHashKey(tenantId);
 
@@ -522,22 +511,24 @@ export class GKycService {
       await redisService.delete(hashKey);
     }
 
-    return this.getTenantKycTiers(tenantId, db, redisService, ttlSeconds);
+    return this.getTenantKycTiers(tenantId, redisService, ttlSeconds, tx);
   }
 
-  async validateTierRequirements({
-    tenantId,
-    targetTier,
-    customer,
-    tx,
-    redisService,
-  }: ValidateTierRequirementsInput): Promise<void> {
+  async validateTierRequirements(
+    {
+      tenantId,
+      targetTier,
+      customer,
+      redisService,
+    }: ValidateTierRequirementsInput,
+    tx?: DBTransaction,
+  ): Promise<void> {
     const tierConfig = await this.getTenantKycTierByLevel(
       tenantId,
       targetTier,
       customer.type,
-      tx,
       redisService,
+      tx,
     );
 
     if (!tierConfig) {
@@ -650,7 +641,6 @@ export class GKycService {
 
   private resolveStepValue(
     stepCode: string,
-
     sources: Record<string, unknown>,
   ): unknown {
     if (sources[stepCode] !== undefined) {

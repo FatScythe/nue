@@ -1,24 +1,23 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 
 import { and, eq, isNull, ne } from 'drizzle-orm';
-import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { uuidv7 } from 'uuidv7';
 
 import {
+  CustomerRepository,
   Customers,
   CustomerStatus,
   CustomerTier,
   CustomerType,
-  DbClient,
+  DBClient,
   DBTransaction,
-  throwCustomerPgError,
 } from '@libs/database';
-import * as schema from '@libs/database/drizzle/schemas';
-import { CoreException, isDefined } from '@libs/common';
+import { isDefined } from '@libs/common';
 
 import { TIER_RANK } from '../kyc/kyc.service';
 import { GMiscService } from '../misc/misc.service';
 import { GOfficeService } from '../office/office.service';
+import { throwLibModuleError } from '../utils';
 
 type CreateCustomerRecordInput = Omit<
   typeof Customers.$inferInsert,
@@ -94,6 +93,7 @@ export class GCustomerService {
   ]);
 
   constructor(
+    private readonly customerRepo: CustomerRepository,
     private readonly gOfficeService: GOfficeService,
     private readonly gMiscService: GMiscService,
   ) {}
@@ -105,13 +105,17 @@ export class GCustomerService {
     httpStatus?: HttpStatus;
     details?: Record<string, unknown>;
   }): never {
-    const { message, code, httpStatus, details } = data;
-    throw new CoreException({
-      code: code ?? 'GCS',
+    const {
       message,
-      layer: 'LIB',
+      code = 'GCS',
+      httpStatus = HttpStatus.BAD_REQUEST,
+      details,
+    } = data;
+    return throwLibModuleError({
+      code,
+      message,
       module: 'CUSTOMER',
-      httpStatus: httpStatus ?? HttpStatus.BAD_REQUEST,
+      httpStatus,
       details,
     });
   }
@@ -124,8 +128,6 @@ export class GCustomerService {
     data: CreateCustomerRecordInput,
     tx: DBTransaction,
   ) {
-    const dbClient = tx;
-
     const normalizedEmail = data.emailAddress?.trim()?.toLowerCase();
 
     if (!normalizedEmail) {
@@ -143,52 +145,45 @@ export class GCustomerService {
         userId: data.userId,
         userOfficeId: data.userOfficeId,
       },
-      tx,
       true,
+      tx,
     );
 
     const now = data.createdAt || new Date();
-    let createdCustomer: typeof Customers.$inferSelect | undefined;
 
-    try {
-      const [inserted] = await dbClient
-        .insert(Customers)
-        .values({
-          id: uuidv7(),
-          tenantId: data.tenantId,
-          officeId: resolvedOfficeId!,
-          createdBy: data.userId,
-          emailAddress: normalizedEmail,
-          phoneNumber: data.phoneNumber,
-          street: data.street,
-          state: data.state,
-          city: data.city,
-          country: data.country,
-          type: data.type,
-          tier: data.tier ?? CustomerTier.TierZero,
-          status: data.status ?? CustomerStatus.PendingApproval,
-          ...(data.externalId && { externalId: data.externalId }),
-          ...(data.metadata && { metadata: data.metadata }),
-          ...(data.type === CustomerType.Individual && {
-            firstName: data.firstName ?? null,
-            lastName: data.lastName ?? null,
-            middleName: data.middleName ?? null,
-            dateOfBirth: data.dateOfBirth ?? null,
-            ...(data.gender && { gender: data.gender }),
-          }),
-          ...(data.type === CustomerType.Corporate && {
-            businessName: data.businessName ?? null,
-            dateOfIncorporation: data.dateOfIncorporation ?? null,
-          }),
-          createdAt: now,
-          updatedAt: now,
-        })
-        .returning();
-
-      createdCustomer = inserted;
-    } catch (error) {
-      return throwCustomerPgError(error, data, { layer: 'LIB' });
-    }
+    const createdCustomer = await this.customerRepo.create(
+      {
+        id: uuidv7(),
+        tenantId: data.tenantId,
+        officeId: resolvedOfficeId!,
+        createdBy: data.userId,
+        emailAddress: normalizedEmail,
+        phoneNumber: data.phoneNumber,
+        street: data.street,
+        state: data.state,
+        city: data.city,
+        country: data.country,
+        type: data.type,
+        tier: data.tier ?? CustomerTier.TierZero,
+        status: data.status ?? CustomerStatus.PendingApproval,
+        ...(data.externalId && { externalId: data.externalId }),
+        ...(data.metadata && { metadata: data.metadata }),
+        ...(data.type === CustomerType.Individual && {
+          firstName: data.firstName ?? null,
+          lastName: data.lastName ?? null,
+          middleName: data.middleName ?? null,
+          dateOfBirth: data.dateOfBirth ?? null,
+          ...(data.gender && { gender: data.gender }),
+        }),
+        ...(data.type === CustomerType.Corporate && {
+          businessName: data.businessName ?? null,
+          dateOfIncorporation: data.dateOfIncorporation ?? null,
+        }),
+        createdAt: now,
+        updatedAt: now,
+      },
+      tx,
+    );
 
     if (!createdCustomer) {
       this.throwError({
@@ -205,27 +200,26 @@ export class GCustomerService {
    * updates mutable profile/contact/address details on a customer.
    * intentionally excludes `status` (activation, type, sensitive fields and `tier` (handled via KYC)...
    */
-  async updateCustomerRecord(data: UpdateCustomerRecordInput, tx: DbClient) {
-    const dbClient = tx as unknown as NodePgDatabase<typeof schema>;
-
-    const [existingCustomer] = await dbClient
-      .select()
-      .from(Customers)
-      .where(
-        and(
+  async updateCustomerRecord(
+    data: UpdateCustomerRecordInput,
+    tx?: DBTransaction,
+  ) {
+    const existingCustomer = await this.customerRepo.findOne(
+      {
+        where: and(
           eq(Customers.id, data.customerId),
           eq(Customers.tenantId, data.tenantId),
           ...(isDefined<number>(data.officeId)
             ? [eq(Customers.officeId, data.officeId)]
             : []),
-          isNull(Customers.deletedAt),
         ),
-      )
-      .limit(1);
+      },
+      tx,
+    );
 
     if (!existingCustomer) {
       this.throwError({
-        message: `Customer ${data.customerId} not found`,
+        message: `Customer not found`,
         code: 'CUSTOMER_NOT_FOUND',
         httpStatus: HttpStatus.NOT_FOUND,
         details: { customerId: data.customerId },
@@ -233,20 +227,16 @@ export class GCustomerService {
     }
 
     if (data.externalId) {
-      const [duplicateExternal] = await dbClient
-        .select({ id: Customers.id })
-        .from(Customers)
-        .where(
-          and(
-            eq(Customers.externalId, data.externalId),
-            eq(Customers.tenantId, data.tenantId),
-            ne(Customers.id, data.customerId),
-            isNull(Customers.deletedAt),
-          ),
-        )
-        .limit(1);
+      const isDuplicateExternalId = await this.customerRepo.exists(
+        and(
+          eq(Customers.externalId, data.externalId),
+          eq(Customers.tenantId, data.tenantId),
+          ne(Customers.id, data.customerId),
+        ),
+        tx,
+      );
 
-      if (duplicateExternal) {
+      if (isDuplicateExternalId) {
         this.throwError({
           message: 'customer with externalId already exist',
           code: 'DUPLICATE_CUSTOMER_EXTERNAL_ID',
@@ -280,31 +270,21 @@ export class GCustomerService {
       ...(data.externalId !== undefined && { externalId: data.externalId }),
     };
 
-    let updatedCustomer: typeof Customers.$inferSelect | undefined;
-
-    try {
-      const [updated] = await dbClient
-        .update(Customers)
-        .set(updatePayload)
-        .where(
-          and(
-            eq(Customers.id, data.customerId),
-            eq(Customers.tenantId, data.tenantId),
-            isNull(Customers.deletedAt),
-          ),
-        )
-        .returning();
-
-      updatedCustomer = updated;
-    } catch (error) {
-      return throwCustomerPgError(error, data, { layer: 'LIB' });
-    }
+    const updatedCustomer = await this.customerRepo.update(
+      and(
+        eq(Customers.id, data.customerId),
+        eq(Customers.tenantId, data.tenantId),
+        isNull(Customers.deletedAt),
+      )!,
+      updatePayload,
+      tx,
+    );
 
     if (!updatedCustomer) {
       this.throwError({
         message: 'unable to update customer',
         code: 'CUSTOMER_UPDATE_FAILED',
-        httpStatus: HttpStatus.INTERNAL_SERVER_ERROR,
+        httpStatus: HttpStatus.SERVICE_UNAVAILABLE,
       });
     }
 
@@ -316,32 +296,28 @@ export class GCustomerService {
    */
   async activateCustomerRecord(
     data: ActivateCustomerRecordInput,
-    tx: DbClient,
+    tx?: DBTransaction,
   ) {
-    const dbClient = tx as unknown as NodePgDatabase<typeof schema>;
-
-    const [existingCustomer] = await dbClient
-      .select({
-        id: Customers.id,
-        status: Customers.status,
-      })
-      .from(Customers)
-      .where(
-        and(
+    const existingCustomer = await this.customerRepo.findOne(
+      {
+        selectFn: (table) => ({
+          id: table.id,
+          status: table.status,
+        }),
+        where: and(
           eq(Customers.id, data.customerId),
           eq(Customers.tenantId, data.tenantId),
           ...(isDefined<number>(data.officeId)
             ? [eq(Customers.officeId, data.officeId)]
             : []),
-          isNull(Customers.deletedAt),
-          isNull(Customers.deletedAt),
         ),
-      )
-      .limit(1);
+      },
+      tx,
+    );
 
     if (!existingCustomer) {
       this.throwError({
-        message: `Customer ${data.customerId} not found`,
+        message: `Customer not found`,
         code: 'CUSTOMER_NOT_FOUND',
         httpStatus: HttpStatus.NOT_FOUND,
         details: { customerId: data.customerId },
@@ -376,41 +352,35 @@ export class GCustomerService {
 
     const now = data.activationDate || new Date();
 
-    try {
-      const [updatedCustomer] = await dbClient
-        .update(Customers)
-        .set({
-          status: CustomerStatus.Active,
-          approvedBy: data.approvedBy,
-          updatedAt: now,
-        })
-        .where(
-          and(
-            eq(Customers.id, data.customerId),
-            eq(Customers.tenantId, data.tenantId),
-            isNull(Customers.deletedAt),
-          ),
-        )
-        .returning();
+    const updatedCustomer = await this.customerRepo.update(
+      and(
+        eq(Customers.id, data.customerId),
+        eq(Customers.tenantId, data.tenantId),
+        isNull(Customers.deletedAt),
+      )!,
+      {
+        status: CustomerStatus.Active,
+        approvedBy: data.approvedBy,
+        updatedAt: now,
+      },
+      tx,
+    );
 
-      if (!updatedCustomer) {
-        this.throwError({
-          message: 'unable to activate customer',
-          code: 'CUSTOMER_ACTIVATION_FAILED',
-          httpStatus: HttpStatus.INTERNAL_SERVER_ERROR,
-        });
-      }
-
-      return updatedCustomer;
-    } catch (error) {
-      return throwCustomerPgError(error, { ...data }, { layer: 'LIB' });
+    if (!updatedCustomer) {
+      this.throwError({
+        message: 'unable to activate customer',
+        code: 'CUSTOMER_ACTIVATION_FAILED',
+        httpStatus: HttpStatus.SERVICE_UNAVAILABLE,
+      });
     }
+
+    return updatedCustomer;
   }
 
   /**
    * Adds or updates a loop/KYC entry inside `Customers.metadata`.
    */
-  async upsertLoopEntry(data: UpsertCustomerLoopEntryInput, tx: DbClient) {
+  async upsertLoopEntry(data: UpsertCustomerLoopEntryInput, tx: DBClient) {
     const updatedCustomer = await this.gMiscService.upsertLoopEntry(
       {
         name: data.name,
@@ -429,26 +399,21 @@ export class GCustomerService {
 
   private async changeCustomerTier(
     data: ChangeCustomerTierInput & { direction: 'upgrade' | 'downgrade' },
-    tx: DbClient,
+    tx?: DBTransaction,
   ) {
-    const dbClient = tx as unknown as NodePgDatabase<typeof schema>;
-
-    let customer: CustomerRecord | undefined = data.customer;
+    let customer: CustomerRecord | null = data.customer ?? null;
 
     if (!data.customer) {
-      const [found] = await dbClient
-        .select()
-        .from(Customers)
-        .where(
-          and(
+      customer = await this.customerRepo.findOne(
+        {
+          where: and(
             eq(Customers.id, data.customerId),
             eq(Customers.tenantId, data.tenantId),
             isNull(Customers.deletedAt),
           ),
-        )
-        .limit(1);
-
-      customer = found;
+        },
+        tx,
+      );
     }
 
     if (!customer) {
@@ -502,20 +467,17 @@ export class GCustomerService {
       });
     }
 
-    const [updatedCustomer] = await dbClient
-      .update(Customers)
-      .set({
+    const updatedCustomer = await this.customerRepo.update(
+      and(
+        eq(Customers.id, customer.id),
+        eq(Customers.tenantId, data.tenantId),
+        isNull(Customers.deletedAt),
+      )!,
+      {
         tier: data.targetTier,
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(Customers.id, customer.id),
-          eq(Customers.tenantId, data.tenantId),
-          isNull(Customers.deletedAt),
-        ),
-      )
-      .returning();
+      },
+      tx,
+    );
 
     if (!updatedCustomer) {
       this.throwError({
@@ -528,11 +490,14 @@ export class GCustomerService {
     return updatedCustomer;
   }
 
-  async upgradeCustomerTier(data: ChangeCustomerTierInput, tx: DbClient) {
+  async upgradeCustomerTier(data: ChangeCustomerTierInput, tx?: DBTransaction) {
     return this.changeCustomerTier({ ...data, direction: 'upgrade' }, tx);
   }
 
-  async downgradeCustomerTier(data: ChangeCustomerTierInput, tx: DbClient) {
+  async downgradeCustomerTier(
+    data: ChangeCustomerTierInput,
+    tx?: DBTransaction,
+  ) {
     return this.changeCustomerTier({ ...data, direction: 'downgrade' }, tx);
   }
 }

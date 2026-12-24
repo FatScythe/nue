@@ -1,10 +1,13 @@
 import { Injectable } from '@nestjs/common';
 
-import { and, eq, isNull } from 'drizzle-orm';
-import { NodePgDatabase } from 'drizzle-orm/node-postgres';
+import { and, eq } from 'drizzle-orm';
 
-import { DbClient, RedisService, Users } from '@libs/database';
-import * as schema from '@libs/database/drizzle/schemas';
+import {
+  DBTransaction,
+  RedisService,
+  UserRepository,
+  Users,
+} from '@libs/database';
 
 // Safe user projection for tenant lookups/caches (excludes hashedPassword & secretKey)...
 export type TenantUserItem = Omit<
@@ -17,6 +20,8 @@ export class GUserService {
   // Default cache TTL: 1 hour...
   private readonly defaultTtlSeconds = 60 * 60;
   private readonly defaultInitialLimit = 100;
+
+  constructor(private readonly userRepo: UserRepository) {}
 
   private getTenantUsersHashKey(tenantId: number): string {
     return `tenant:${tenantId}:users:hash`;
@@ -35,25 +40,25 @@ export class GUserService {
     };
   }
 
-  private getUserSelectFields() {
+  private getUserSelectFields(table = Users) {
     return {
-      id: Users.id,
-      tenantId: Users.tenantId,
-      type: Users.type,
-      status: Users.status,
-      emailAddress: Users.emailAddress,
-      firstName: Users.firstName,
-      lastName: Users.lastName,
-      otherNames: Users.otherNames,
-      ipWhitelist: Users.ipWhitelist,
-      isOtpEnabled: Users.isOtpEnabled,
-      roleId: Users.roleId,
-      scopes: Users.scopes,
-      officeId: Users.officeId,
-      createdBy: Users.createdBy,
-      approvedBy: Users.approvedBy,
-      createdAt: Users.createdAt,
-      updatedAt: Users.updatedAt,
+      id: table.id,
+      tenantId: table.tenantId,
+      type: table.type,
+      status: table.status,
+      emailAddress: table.emailAddress,
+      firstName: table.firstName,
+      lastName: table.lastName,
+      otherNames: table.otherNames,
+      ipWhitelist: table.ipWhitelist,
+      isOtpEnabled: table.isOtpEnabled,
+      roleId: table.roleId,
+      scopes: table.scopes,
+      officeId: table.officeId,
+      createdBy: table.createdBy,
+      approvedBy: table.approvedBy,
+      createdAt: table.createdAt,
+      updatedAt: table.updatedAt,
     };
   }
 
@@ -87,12 +92,12 @@ export class GUserService {
    */
   async getTenantUsers(
     tenantId: number,
-    db: DbClient,
     redisService: RedisService | null,
     options?: {
       limit?: number;
       ttlSeconds?: number;
     },
+    tx?: DBTransaction,
   ) {
     const hashKey = this.getTenantUsersHashKey(tenantId);
     const limit = options?.limit ?? this.defaultInitialLimit;
@@ -112,12 +117,14 @@ export class GUserService {
       }
     }
 
-    const dbClient = db as unknown as NodePgDatabase<typeof schema>;
-    const rows = await dbClient
-      .select(this.getUserSelectFields())
-      .from(Users)
-      .where(and(eq(Users.tenantId, tenantId), isNull(Users.deletedAt)))
-      .limit(limit);
+    const rows = await this.userRepo.findAll(
+      {
+        selectFn: (table) => this.getUserSelectFields(table),
+        where: eq(Users.tenantId, tenantId),
+        limit,
+      },
+      tx,
+    );
 
     for (const row of rows) {
       usersMap.set(row.id, row);
@@ -138,11 +145,18 @@ export class GUserService {
    * If missing in the hash, checks DB and caches the user in the hash if found.
    */
   async getTenantUserById(
-    tenantId: number,
-    userId: string,
-    db: DbClient,
-    redisService: RedisService | null,
-    ttlSeconds: number = this.defaultTtlSeconds,
+    {
+      tenantId,
+      userId,
+      redisService = null,
+      ttlSeconds = this.defaultTtlSeconds,
+    }: {
+      tenantId: number;
+      userId: string;
+      redisService: RedisService | null;
+      ttlSeconds?: number;
+    },
+    tx?: DBTransaction,
   ): Promise<TenantUserItem | null> {
     const hashKey = this.getTenantUsersHashKey(tenantId);
 
@@ -153,18 +167,13 @@ export class GUserService {
       }
     }
 
-    const dbClient = db as unknown as NodePgDatabase<typeof schema>;
-    const [foundUser] = await dbClient
-      .select(this.getUserSelectFields())
-      .from(Users)
-      .where(
-        and(
-          eq(Users.id, userId),
-          eq(Users.tenantId, tenantId),
-          isNull(Users.deletedAt),
-        ),
-      )
-      .limit(1);
+    const foundUser = await this.userRepo.findOne(
+      {
+        selectFn: (table) => this.getUserSelectFields(table),
+        where: and(eq(Users.id, userId), eq(Users.tenantId, tenantId)),
+      },
+      tx,
+    );
 
     if (!foundUser) {
       return null;
@@ -215,12 +224,12 @@ export class GUserService {
    */
   async updateTenantUserCache(
     tenantId: number,
-    db: DbClient,
     redisService: RedisService | null,
     options?: {
       limit?: number;
       ttlSeconds?: number;
     },
+    tx?: DBTransaction,
   ) {
     const hashKey = this.getTenantUsersHashKey(tenantId);
 
@@ -228,6 +237,6 @@ export class GUserService {
       await redisService.delete(hashKey);
     }
 
-    return this.getTenantUsers(tenantId, db, redisService, options);
+    return this.getTenantUsers(tenantId, redisService, options, tx);
   }
 }

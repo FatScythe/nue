@@ -10,6 +10,7 @@ import {
   OtpTokenMetadata,
   RedisService,
   TokenType,
+  UserOfficeRepository,
   UserOffices,
   UserRepository,
   Users,
@@ -58,6 +59,7 @@ export class AuthService {
 
   constructor(
     private readonly userRepo: UserRepository,
+    private readonly userOfficeRepo: UserOfficeRepository,
     private readonly userService: UserService,
     private readonly redisService: RedisService,
     private readonly jwtService: JwtService,
@@ -508,11 +510,10 @@ export class AuthService {
       );
     }
 
-    const officesMap = await this.gOfficeService.getTenantOffices(
+    const officesMap = await this.gOfficeService.getTenantOffices({
       tenantId,
-      this.db,
-      this.redisService,
-    );
+      redisService: this.redisService,
+    });
 
     if (nextOfficeId !== null) {
       const targetOffice = officesMap.get(nextOfficeId);
@@ -523,18 +524,14 @@ export class AuthService {
         });
       }
 
-      const [assigned] = await this.db
-        .select({ officeId: UserOffices.officeId })
-        .from(UserOffices)
-        .where(
-          and(
-            eq(UserOffices.tenantId, tenantId),
-            eq(UserOffices.userId, user.sub),
-            eq(UserOffices.officeId, nextOfficeId),
-            isNull(UserOffices.deletedAt),
-          ),
-        )
-        .limit(1);
+      const assigned = await this.userOfficeRepo.findOne({
+        selectFn: (user_office) => ({ officeId: user_office.officeId }),
+        where: and(
+          eq(UserOffices.tenantId, tenantId),
+          eq(UserOffices.userId, user.sub),
+          eq(UserOffices.officeId, nextOfficeId),
+        ),
+      });
 
       if (!assigned) {
         throwForbidden(

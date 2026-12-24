@@ -1,4 +1,3 @@
-export * from './drizzle/base.repository';
 export * from './drizzle/database.constant';
 export * from './drizzle/database.module';
 export * from './drizzle/database.service';
@@ -6,6 +5,7 @@ export * from './drizzle/drizzle.provider';
 export * from './drizzle/enums';
 export * from './drizzle/pg.error';
 export * from './drizzle/repository';
+export * from './drizzle/repository/base.repository';
 export * from './drizzle/schemas';
 export * from './drizzle/types';
 

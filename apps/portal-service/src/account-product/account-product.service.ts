@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 
-import { and, eq, ilike, inArray, isNull } from 'drizzle-orm';
+import { and, eq, ilike, inArray } from 'drizzle-orm';
 
 import {
   ACCOUNT_PRODUCT_PROTECTED_FIELDS,
@@ -9,11 +9,14 @@ import {
   AccountProducts,
   AccountProductStatus,
   AccountProductType,
+  AccountRepository,
   Accounts,
   AccountTenorUnit,
   ChargeCalculationType,
   ChargeTime,
   Currency,
+  DBTransaction,
+  GeneralLedgerRepository,
   GeneralLedgers,
   GlStatus,
   LoanDetails,
@@ -58,6 +61,8 @@ export class AccountProductService {
 
   constructor(
     private readonly accountProductRepo: AccountProductRepository,
+    private readonly accountRepo: AccountRepository,
+    private readonly glRepo: GeneralLedgerRepository,
     private readonly calc: Calculator,
     private readonly redisService: RedisService,
     private readonly gUserService: GUserService,
@@ -82,20 +87,17 @@ export class AccountProductService {
       return codeToId;
     }
 
-    const ledgers = await this.db
-      .select({
-        id: GeneralLedgers.id,
-        code: GeneralLedgers.code,
-        status: GeneralLedgers.status,
-      })
-      .from(GeneralLedgers)
-      .where(
-        and(
-          eq(GeneralLedgers.tenantId, tenantId),
-          isNull(GeneralLedgers.deletedAt),
-          inArray(GeneralLedgers.code, normalizedCodes),
-        ),
-      );
+    const ledgers = await this.glRepo.findAll({
+      selectFn: (gl) => ({
+        id: gl.id,
+        code: gl.code,
+        status: gl.status,
+      }),
+      where: and(
+        eq(GeneralLedgers.tenantId, tenantId),
+        inArray(GeneralLedgers.code, normalizedCodes),
+      ),
+    });
 
     for (const ledger of ledgers) {
       if (ledger.status !== GlStatus.Active)
@@ -143,7 +145,6 @@ export class AccountProductService {
       and(
         eq(AccountProducts.tenantId, tenantId),
         eq(AccountProducts.code, productCode),
-        isNull(AccountProducts.deletedAt),
       ),
     );
 
@@ -220,7 +221,6 @@ export class AccountProductService {
       and(
         eq(AccountProducts.tenantId, tenantId),
         eq(AccountProducts.code, productCode),
-        isNull(AccountProducts.deletedAt),
       ),
     );
     if (existing) {
@@ -301,7 +301,6 @@ export class AccountProductService {
       where: and(
         eq(AccountProducts.id, id),
         eq(AccountProducts.tenantId, tenantId),
-        isNull(AccountProducts.deletedAt),
       ),
     });
 
@@ -311,7 +310,6 @@ export class AccountProductService {
 
     const usersMap = await this.gUserService.getTenantUsers(
       tenantId,
-      this.db,
       this.redisService,
     );
 
@@ -338,10 +336,7 @@ export class AccountProductService {
     const limit = Number(query.limit ?? '10');
     const offset = (page - 1) * limit;
 
-    const conditions = [
-      eq(AccountProducts.tenantId, tenantId),
-      isNull(AccountProducts.deletedAt),
-    ];
+    const conditions = [eq(AccountProducts.tenantId, tenantId)];
 
     if (name?.trim()) {
       conditions.push(ilike(AccountProducts.name, `%${name.trim()}%`));
@@ -358,7 +353,6 @@ export class AccountProductService {
 
     const usersMap = await this.gUserService.getTenantUsers(
       tenantId,
-      this.db,
       this.redisService,
     );
 
@@ -517,7 +511,6 @@ export class AccountProductService {
       where: and(
         eq(AccountProducts.id, id),
         eq(AccountProducts.tenantId, tenantId),
-        isNull(AccountProducts.deletedAt),
       ),
     });
 
@@ -526,11 +519,7 @@ export class AccountProductService {
     }
 
     await this.accountProductRepo.update(
-      and(
-        eq(AccountProducts.id, id),
-        eq(AccountProducts.tenantId, tenantId),
-        isNull(AccountProducts.deletedAt),
-      )!,
+      and(eq(AccountProducts.id, id), eq(AccountProducts.tenantId, tenantId))!,
       { status },
     );
 
@@ -545,7 +534,6 @@ export class AccountProductService {
       where: and(
         eq(AccountProducts.id, id),
         eq(AccountProducts.tenantId, tenantId),
-        isNull(AccountProducts.deletedAt),
       ),
     });
 
@@ -574,11 +562,7 @@ export class AccountProductService {
       : `DEL_${id}_${existing.name}`;
 
     await this.accountProductRepo.update(
-      and(
-        eq(AccountProducts.id, id),
-        eq(AccountProducts.tenantId, tenantId),
-        isNull(AccountProducts.deletedAt),
-      )!,
+      and(eq(AccountProducts.id, id), eq(AccountProducts.tenantId, tenantId))!,
       {
         code: deletedCode,
         name: deletedName,
@@ -701,17 +685,17 @@ export class AccountProductService {
     return JSON.stringify(val);
   }
 
-  private async getAccountWithProduct(accountId: string, tenantId: number) {
-    const [account] = await this.db
-      .select()
-      .from(Accounts)
-      .where(
-        and(
-          eq(Accounts.id, accountId),
-          eq(Accounts.tenantId, tenantId),
-          isNull(Accounts.deletedAt),
-        ),
-      );
+  private async getAccountWithProduct(
+    accountId: string,
+    tenantId: number,
+    tx?: DBTransaction,
+  ) {
+    const account = await this.accountRepo.findOne(
+      {
+        where: and(eq(Accounts.id, accountId), eq(Accounts.tenantId, tenantId)),
+      },
+      tx,
+    );
 
     if (!account) {
       throwNotFound(`Account not found`);
@@ -721,13 +705,15 @@ export class AccountProductService {
       throwBadRequest('Account has no product assigned', 'GAP001');
     }
 
-    const product = await this.accountProductRepo.findOne({
-      where: and(
-        eq(AccountProducts.id, account.productId),
-        eq(AccountProducts.tenantId, tenantId),
-        isNull(AccountProducts.deletedAt),
-      ),
-    });
+    const product = await this.accountProductRepo.findOne(
+      {
+        where: and(
+          eq(AccountProducts.id, account.productId),
+          eq(AccountProducts.tenantId, tenantId),
+        ),
+      },
+      tx,
+    );
 
     if (!product) {
       throwNotFound('Account product not found', 'GACP002', {
@@ -763,15 +749,12 @@ export class AccountProductService {
       });
     }
 
-    const [loanDetail] = await this.db
-      .select()
-      .from(LoanDetails)
-      .where(
-        and(
-          eq(LoanDetails.accountId, accountId),
-          eq(LoanDetails.tenantId, tenantId),
-        ),
-      );
+    const loanDetail = await this.accountRepo.findOneLoanDetail({
+      where: and(
+        eq(LoanDetails.accountId, accountId),
+        eq(LoanDetails.tenantId, tenantId),
+      ),
+    });
 
     if (!loanDetail) {
       throwNotFound('Loan details not found for account', 'ULAV002', {
@@ -827,15 +810,12 @@ export class AccountProductService {
       });
     }
 
-    const [savingsDetail] = await this.db
-      .select()
-      .from(SavingsDetails)
-      .where(
-        and(
-          eq(SavingsDetails.accountId, accountId),
-          eq(SavingsDetails.tenantId, tenantId),
-        ),
-      );
+    const savingsDetail = await this.accountRepo.findOneSavingsDetail({
+      where: and(
+        eq(SavingsDetails.accountId, accountId),
+        eq(SavingsDetails.tenantId, tenantId),
+      ),
+    });
 
     if (!savingsDetail) {
       throwNotFound('Savings details not found for account', 'USAV002', {

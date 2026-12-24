@@ -3,10 +3,11 @@ import { Injectable } from '@nestjs/common';
 import type { ApiReqUser } from '@lib/common/src/types';
 // ext-libs...
 import { plainToInstance } from 'class-transformer';
-import { and, desc, eq, inArray, isNull, like } from 'drizzle-orm';
+import { and, desc, eq, inArray, like } from 'drizzle-orm';
 import moment from 'moment';
 
 import {
+  AccountProductRepository,
   AccountProductStatus,
   AccountProductType,
   AccountRepository,
@@ -20,7 +21,6 @@ import {
   LoanStatus,
   MoratoriumType,
   RepaymentProcessingStrategy,
-  throwSavingsDetailPgError,
 } from '@libs/database';
 import * as schema from '@libs/database/drizzle/schemas';
 import {
@@ -75,6 +75,7 @@ export class AccountService {
   constructor(
     private readonly accountRepo: AccountRepository,
     private readonly customerRepo: CustomerRepository,
+    private readonly accountProductRepo: AccountProductRepository,
     private readonly generalLedgerRepo: GeneralLedgerRepository,
     private readonly calc: Calculator,
     private readonly accountingService: AccountingService,
@@ -104,11 +105,10 @@ export class AccountService {
       where: and(
         eq(Customers.id, dto.customerId),
         eq(Customers.tenantId, tenantId),
-        eq(Customers.status, CustomerStatus.Active),
-        isNull(Customers.deletedAt),
       ),
       selectFn: (customer) => ({
         id: customer.id,
+        status: customer.status,
         firstName: customer.firstName,
         lastName: customer.lastName,
         middleName: customer.middleName,
@@ -116,7 +116,7 @@ export class AccountService {
       }),
     });
 
-    if (!customer) {
+    if (!customer || customer.status !== CustomerStatus.Active) {
       throwNotFound('customer not found', {
         error_code: 'CSA001',
       });
@@ -129,7 +129,7 @@ export class AccountService {
     }
 
     // fetch the account product...
-    const accountProduct = await this.db.query.AccountProducts.findFirst({
+    const accountProduct = await this.accountProductRepo.findOne({
       where: and(
         eq(AccountProducts.id, dto.productId),
         eq(AccountProducts.tenantId, tenantId),
@@ -177,7 +177,6 @@ export class AccountService {
         where: and(
           eq(GeneralLedgers.code, dto.cashGlCode),
           eq(GeneralLedgers.tenantId, tenantId),
-          isNull(GeneralLedgers.deletedAt),
         ),
         selectFn: (gl) => ({ id: gl.id, status: gl.status }),
       });
@@ -284,26 +283,14 @@ export class AccountService {
 
       // fallback in case savingsDetails wasn't created inside createAccountRecord...
       if (!savingsDetails) {
-        try {
-          await this.accountRepo.createSavingDetails(
-            {
-              accountId: account.id,
-              tenantId: user.tenantId!,
-              ...savingsDetailsInput,
-            },
-            tx,
-          );
-        } catch (error) {
-          return throwSavingsDetailPgError(
-            error,
-            {
-              accountId: account.id,
-              tenantId: user.tenantId!,
-              ...savingsDetailsInput,
-            },
-            { layer: 'SERVICE' },
-          );
-        }
+        await this.accountRepo.createSavingDetails(
+          {
+            accountId: account.id,
+            tenantId: user.tenantId!,
+            ...savingsDetailsInput,
+          },
+          tx,
+        );
       }
 
       return plainToInstance(CreateSavingsAcctRespDto, {
@@ -341,19 +328,16 @@ export class AccountService {
       });
     }
 
-    const updatedAccount = await this.gAccountService.applyAccountUpdate(
-      {
-        account,
-        patch: {
-          status: AccountStatus.Active,
-          activationDate: dto.activationDate
-            ? moment(dto.activationDate, DATE_FORMAT).toDate()
-            : new Date(),
-          approvedBy: user.id,
-        },
+    const updatedAccount = await this.gAccountService.applyAccountUpdate({
+      account,
+      patch: {
+        status: AccountStatus.Active,
+        activationDate: dto.activationDate
+          ? moment(dto.activationDate, DATE_FORMAT).toDate()
+          : new Date(),
+        approvedBy: user.id,
       },
-      this.db,
-    );
+    });
 
     if (!updatedAccount) {
       throwServiceUnavailable('failed to activate account', {
@@ -380,11 +364,7 @@ export class AccountService {
 
     // fetch target account within tenant and enforce branch scoping when present...
     const account = await this.accountRepo.findOne({
-      where: and(
-        eq(Accounts.id, accountId),
-        eq(Accounts.tenantId, tenantId),
-        isNull(Accounts.deletedAt),
-      ),
+      where: and(eq(Accounts.id, accountId), eq(Accounts.tenantId, tenantId)),
     });
 
     if (!account) {
@@ -402,13 +382,10 @@ export class AccountService {
     }
 
     // apply account update...
-    await this.gAccountService.applyAccountUpdate(
-      {
-        account,
-        patch: dto,
-      },
-      this.db,
-    );
+    await this.gAccountService.applyAccountUpdate({
+      account,
+      patch: dto,
+    });
 
     return plainToInstance(GenericRespDto, {
       message: 'account updated sucessfully',
@@ -420,7 +397,7 @@ export class AccountService {
     const officeId = user.officeId;
 
     // fetch and validate the account product template to inherit GL mappings and limits...
-    const accountProduct = await this.db.query.AccountProducts.findFirst({
+    const accountProduct = await this.accountProductRepo.findOne({
       where: and(
         eq(AccountProducts.id, dto.productId),
         eq(AccountProducts.tenantId, tenantId),
@@ -478,11 +455,10 @@ export class AccountService {
       where: and(
         eq(Customers.id, dto.customerId),
         eq(Customers.tenantId, tenantId),
-        eq(Customers.status, CustomerStatus.Active),
-        isNull(Customers.deletedAt),
       ),
       selectFn: (customer) => ({
         id: customer.id,
+        status: customer.status,
         firstName: customer.firstName,
         lastName: customer.lastName,
         middleName: customer.middleName,
@@ -490,7 +466,7 @@ export class AccountService {
       }),
     });
 
-    if (!customer) {
+    if (!customer || customer.status != CustomerStatus.Active) {
       throwBadRequest('customer not found', {
         error_code: 'CLA006',
       });
@@ -515,7 +491,7 @@ export class AccountService {
         where: and(
           inArray(schema.Accounts.id, linkedAccountIds),
           eq(schema.Accounts.tenantId, user.tenantId!),
-          eq(schema.Accounts.customerId, String(customer.id)),
+          eq(schema.Accounts.customerId, customer.id),
         ),
       });
 
@@ -630,7 +606,6 @@ export class AccountService {
     const conditions = [
       eq(Accounts.tenantId, tenantId),
       ...(isDefined<number>(officeId) ? [eq(Accounts.officeId, officeId)] : []),
-      isNull(Accounts.deletedAt),
     ];
 
     if (query.customerId) {
@@ -659,71 +634,57 @@ export class AccountService {
 
     const whereClause = and(...conditions);
 
-    // fetch total matching records count...
-    const totalCount = await this.accountRepo.count(whereClause);
-
-    // fetch paginated account records...
-    const accountsList = await this.db
-      .select()
-      .from(Accounts)
-      .where(whereClause)
-      .limit(limit)
-      .offset(offset)
-      .orderBy(desc(Accounts.createdAt));
+    const [accountList, totalCount] = await this.accountRepo.findAndCount({
+      where: whereClause,
+      limit,
+      offset,
+      orderBy: desc(Accounts.createdAt),
+    });
 
     // batch-prefetch products and loan/savings details for the current page to avoid N+1 queries...
     const productIds = Array.from(
       new Set(
-        accountsList.map((acc) => acc.productId).filter(Boolean) as string[],
+        accountList.map((acc) => acc.productId).filter(Boolean) as string[],
       ),
     );
 
-    const loanAccountIds = accountsList
+    const loanAccountIds = accountList
       .filter((acc) => acc.type === AccountProductType.Loan)
       .map((acc) => acc.id);
 
-    const savingsAccountIds = accountsList
+    const savingsAccountIds = accountList
       .filter((acc) => acc.type === AccountProductType.Savings)
       .map((acc) => acc.id);
 
     const [productsList, loanDetailsList, savingsDetailsList] =
       await Promise.all([
         productIds.length > 0
-          ? this.db
-              .select()
-              .from(AccountProducts)
-              .where(
-                and(
-                  inArray(AccountProducts.id, productIds),
-                  eq(AccountProducts.tenantId, tenantId),
-                ),
-              )
+          ? this.accountProductRepo.findAll({
+              where: and(
+                inArray(AccountProducts.id, productIds),
+                eq(AccountProducts.tenantId, tenantId),
+              ),
+            })
           : (Promise.resolve(
               [],
             ) as unknown as (typeof AccountProducts.$inferSelect)[]),
         loanAccountIds.length > 0
-          ? this.db
-              .select()
-              .from(LoanDetails)
-              .where(
-                and(
-                  inArray(LoanDetails.accountId, loanAccountIds),
-                  eq(LoanDetails.tenantId, tenantId),
-                ),
-              )
+          ? this.accountRepo.findAllLoanDetail({
+              where: and(
+                inArray(LoanDetails.accountId, loanAccountIds),
+                eq(LoanDetails.tenantId, tenantId),
+              ),
+            })
           : (Promise.resolve(
               [],
             ) as unknown as (typeof LoanDetails.$inferSelect)[]),
         savingsAccountIds.length > 0
-          ? this.db
-              .select()
-              .from(SavingsDetails)
-              .where(
-                and(
-                  inArray(SavingsDetails.accountId, savingsAccountIds),
-                  eq(SavingsDetails.tenantId, tenantId),
-                ),
-              )
+          ? this.accountRepo.findAllSavingsDetail({
+              where: and(
+                inArray(SavingsDetails.accountId, savingsAccountIds),
+                eq(SavingsDetails.tenantId, tenantId),
+              ),
+            })
           : (Promise.resolve(
               [],
             ) as unknown as (typeof SavingsDetails.$inferSelect)[]),
@@ -739,7 +700,7 @@ export class AccountService {
 
     // resolve config, details, and available balance per account using pre-fetched maps...
     const formattedData = await Promise.all(
-      accountsList.map(async (acc) => {
+      accountList.map(async (acc) => {
         const prefetchedProduct = acc.productId
           ? (productMap.get(acc.productId) ?? null)
           : null;
@@ -759,7 +720,6 @@ export class AccountService {
             account: acc,
             product: prefetchedProduct,
             accountDetails: prefetchedDetails,
-            tx: this.db,
           });
 
         const availableBalance =
@@ -767,7 +727,6 @@ export class AccountService {
             account: acc,
             product: prefetchedProduct,
             accountDetails: savingsDetails ?? loanDetails,
-            tx: this.db,
           });
 
         return {
@@ -793,7 +752,6 @@ export class AccountService {
       where: and(
         eq(Accounts.id, accountId),
         eq(Accounts.tenantId, user.tenantId!),
-        isNull(Accounts.deletedAt),
       ),
     });
 
@@ -816,7 +774,6 @@ export class AccountService {
       tenantId: user.tenantId!,
       account,
       officeId,
-      tx: this.db,
     });
 
     // calculate available balance...
@@ -824,7 +781,6 @@ export class AccountService {
       account,
       product,
       accountDetails: accSavingsDetails,
-      tx: this.db,
     });
 
     const result = {
@@ -856,7 +812,6 @@ export class AccountService {
         ...(isDefined<number>(officeId)
           ? [eq(Accounts.officeId, officeId)]
           : []),
-        isNull(Accounts.deletedAt),
       ),
     });
 
@@ -871,16 +826,13 @@ export class AccountService {
       });
     }
 
-    await this.gAccountService.applyAccountUpdate(
-      {
-        account,
-        patch: {
-          postNoDebit: true,
-          restrictionReason: dto.restrictionReason,
-        },
+    await this.gAccountService.applyAccountUpdate({
+      account,
+      patch: {
+        postNoDebit: true,
+        restrictionReason: dto.restrictionReason,
       },
-      this.db,
-    );
+    });
 
     return plainToInstance(GenericRespDto, {
       message: 'account sucessfully placed on post no debit (PnD)',
@@ -911,16 +863,13 @@ export class AccountService {
       });
     }
 
-    await this.gAccountService.applyAccountUpdate(
-      {
-        account,
-        patch: {
-          postNoDebit: false,
-          ...(!account.postNoCredit && { restrictionReason: null }),
-        },
+    await this.gAccountService.applyAccountUpdate({
+      account,
+      patch: {
+        postNoDebit: false,
+        ...(!account.postNoCredit && { restrictionReason: null }),
       },
-      this.db,
-    );
+    });
 
     return plainToInstance(GenericRespDto, {
       message: 'account successfully removed from post no debit (PnD)',
@@ -945,7 +894,6 @@ export class AccountService {
         ...(isDefined<number>(officeId)
           ? [eq(Accounts.officeId, officeId)]
           : []),
-        isNull(Accounts.deletedAt),
       ),
     });
 
@@ -960,16 +908,13 @@ export class AccountService {
       });
     }
 
-    await this.gAccountService.applyAccountUpdate(
-      {
-        account,
-        patch: {
-          postNoCredit: true,
-          restrictionReason: dto.restrictionReason,
-        },
+    await this.gAccountService.applyAccountUpdate({
+      account,
+      patch: {
+        postNoCredit: true,
+        restrictionReason: dto.restrictionReason,
       },
-      this.db,
-    );
+    });
 
     return plainToInstance(GenericRespDto, {
       message: 'account sucessfully placed on post no credit (PnC)',
@@ -986,7 +931,6 @@ export class AccountService {
         ...(isDefined<number>(officeId)
           ? [eq(Accounts.officeId, officeId)]
           : []),
-        isNull(Accounts.deletedAt),
       ),
     });
 
@@ -1001,16 +945,13 @@ export class AccountService {
       });
     }
 
-    await this.gAccountService.applyAccountUpdate(
-      {
-        account,
-        patch: {
-          postNoCredit: false,
-          ...(!account.postNoDebit && { restrictionReason: null }),
-        },
+    await this.gAccountService.applyAccountUpdate({
+      account,
+      patch: {
+        postNoCredit: false,
+        ...(!account.postNoDebit && { restrictionReason: null }),
       },
-      this.db,
-    );
+    });
 
     return plainToInstance(GenericRespDto, {
       message: 'account successfully removed from post no credit (PnC)',

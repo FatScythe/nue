@@ -1,6 +1,5 @@
 import { Module } from '@nestjs/common';
 
-import { DatabaseModule } from '@libs/database';
 import { CalculatorModule } from '@libs/common';
 import { GAccountModule } from '@libs/modules';
 
@@ -9,7 +8,7 @@ import { AccountController } from './account.controller';
 import { AccountService } from './account.service';
 
 @Module({
-  imports: [DatabaseModule, CalculatorModule, AccountingModule, GAccountModule],
+  imports: [CalculatorModule, AccountingModule, GAccountModule],
   controllers: [AccountController],
   providers: [AccountService],
   exports: [AccountService],

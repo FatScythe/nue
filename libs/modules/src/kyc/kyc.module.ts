@@ -1,9 +1,11 @@
 import { Module } from '@nestjs/common';
 
+import { DatabaseModule } from '@libs/database';
+
 import { GKycService } from './kyc.service';
 
 @Module({
-  imports: [],
+  imports: [DatabaseModule],
   providers: [GKycService],
   exports: [GKycService],
 })

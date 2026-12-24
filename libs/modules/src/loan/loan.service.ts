@@ -6,11 +6,13 @@ import { uuidv7 } from 'uuidv7';
 
 import {
   AccountProductType,
+  AccountRepository,
   Accounts,
   AccountStatus,
   ChargeCalculationType,
   ChargeTime,
-  DbClient,
+  DBTransaction,
+  GeneralLedgerRepository,
   GeneralLedgers,
   GlStatus,
   InterestRateType,
@@ -21,14 +23,15 @@ import {
   LoanStatus,
   MoratoriumType,
   RepaymentProcessingStrategy,
+  throwLoanSchedulePgError,
   TransactionCategory,
-  Transactions,
+  TransactionRepository,
   TransactionStatus,
 } from '@libs/database';
 import {
   Calculator,
-  CoreException,
   DATE_FORMAT,
+  executeTransaction,
   isDefined,
 } from '@libs/common';
 import {
@@ -41,6 +44,8 @@ import {
 } from '@libs/common/dto';
 import { GAccountService } from '@libs/modules';
 
+import { throwLibModuleError } from '../utils';
+
 export interface LoanActorContext {
   tenantId: number;
   officeId: number | null;
@@ -52,23 +57,31 @@ export class GLoanService {
   private readonly DP = 2;
 
   constructor(
+    private readonly accountRepo: AccountRepository,
+    private readonly generalLedgerRepo: GeneralLedgerRepository,
+    private readonly transactionRepo: TransactionRepository,
     private readonly calc: Calculator,
     private readonly gAccountService: GAccountService,
   ) {}
 
+  // centralize CoreException construction with fixed layer/module metadata...
   private throwError(data: {
     message: string;
     code?: string;
     httpStatus?: HttpStatus;
     details?: Record<string, unknown>;
   }): never {
-    const { message, code, httpStatus, details } = data;
-    throw new CoreException({
-      code: code ?? 'GLNS',
+    const {
       message,
-      layer: 'LIB',
+      code = 'GLNS',
+      httpStatus = HttpStatus.BAD_REQUEST,
+      details,
+    } = data;
+    return throwLibModuleError({
+      code,
+      message,
       module: 'LOAN',
-      httpStatus: httpStatus ?? HttpStatus.BAD_REQUEST,
+      httpStatus,
       details,
     });
   }
@@ -79,23 +92,20 @@ export class GLoanService {
       tenantId,
       officeId,
     }: { accountId: string; tenantId: number; officeId: number | null },
-    db: DbClient,
+    tx?: DBTransaction,
   ) {
-    const [data] = await db
-      .select({
-        account: Accounts,
-        loanDetails: LoanDetails,
-      })
-      .from(Accounts)
-      .leftJoin(LoanDetails, eq(LoanDetails.accountId, Accounts.id))
-      .where(
-        and(
-          eq(Accounts.id, accountId),
-          eq(Accounts.tenantId, tenantId),
-          isNull(Accounts.deletedAt),
-        ),
-      )
-      .limit(1);
+    const data = await this.accountRepo.findOne(
+      {
+        selectFn: (table) => ({
+          account: table,
+          loanDetails: LoanDetails,
+        }),
+        where: and(eq(Accounts.id, accountId), eq(Accounts.tenantId, tenantId)),
+        joinFn: (query) =>
+          query.leftJoin(LoanDetails, eq(LoanDetails.accountId, Accounts.id)),
+      },
+      tx,
+    );
 
     if (
       data?.account &&
@@ -122,7 +132,7 @@ export class GLoanService {
       accountId: string;
       actor: LoanActorContext;
     },
-    db: DbClient,
+    tx?: DBTransaction,
   ) {
     const { accountId, actor } = params;
     const { tenantId, officeId } = actor;
@@ -131,12 +141,14 @@ export class GLoanService {
       account: accountData,
       product,
       loanDetails,
-    } = await this.gAccountService.resolveAccountDetailsWithConfig({
-      accountId,
-      tenantId,
-      officeId,
-      tx: db,
-    });
+    } = await this.gAccountService.resolveAccountDetailsWithConfig(
+      {
+        accountId,
+        tenantId,
+        officeId,
+      },
+      tx,
+    );
 
     if (
       !accountData ||
@@ -188,24 +200,30 @@ export class GLoanService {
         },
         product,
         accountDetails: loanDetails,
-        tx: db,
       },
+      tx,
     );
 
     if (
       [LoanStatus.Active, LoanStatus.Disbursed].includes(loanDetails.status)
     ) {
-      const schedules = await db
-        .select()
-        .from(LoanSchedules)
-        .where(
-          and(
-            eq(LoanSchedules.accountId, accountId),
-            eq(LoanSchedules.tenantId, tenantId),
-            isNull(LoanSchedules.deletedAt),
-          ),
-        )
-        .orderBy(asc(LoanSchedules.installmentNumber));
+      let schedules: Array<typeof LoanSchedules.$inferSelect>;
+
+      try {
+        schedules = await (tx ?? this.accountRepo.dbClient)
+          .select()
+          .from(LoanSchedules)
+          .where(
+            and(
+              eq(LoanSchedules.accountId, accountId),
+              eq(LoanSchedules.tenantId, tenantId),
+              isNull(LoanSchedules.deletedAt),
+            ),
+          )
+          .orderBy(asc(LoanSchedules.installmentNumber));
+      } catch (error) {
+        return throwLoanSchedulePgError(error, undefined, { layer: 'LIB' });
+      }
 
       let runningBalance = this.calc.round(principalAmount);
       let totalInterest = '0';
@@ -610,14 +628,14 @@ export class GLoanService {
       dto: ApproveLoanDto;
       actor: LoanActorContext;
     },
-    db: DbClient,
+    tx?: DBTransaction,
   ) {
     const { accountId, dto, actor } = params;
     const { tenantId, officeId } = actor;
 
     const result = await this.getLoanAccountDetails(
       { accountId, tenantId, officeId },
-      db,
+      tx,
     );
 
     const accountData = result?.account;
@@ -664,27 +682,30 @@ export class GLoanService {
       });
     }
 
-    await db.transaction(async (tx) => {
-      if (accountData.status === AccountStatus.Pending) {
-        await db
-          .update(Accounts)
-          .set({
-            status: AccountStatus.Active,
-            updatedAt: new Date(),
-          })
-          .where(
+    await executeTransaction(
+      this.accountRepo.dbClient,
+      async (tx) => {
+        if (accountData.status === AccountStatus.Pending) {
+          await this.accountRepo.update(
             and(eq(Accounts.id, accountId), eq(Accounts.tenantId, tenantId))!,
+            {
+              status: AccountStatus.Active,
+            },
+            tx,
           );
-      }
+        }
 
-      await tx
-        .update(LoanDetails)
-        .set({
-          approvalNote: dto.note,
-          status: LoanStatus.Approved,
-        })
-        .where(eq(LoanDetails.accountId, accountId));
-    });
+        await this.accountRepo.updateLoanDetails(
+          eq(LoanDetails.accountId, accountId),
+          {
+            approvalNote: dto.note,
+            status: LoanStatus.Approved,
+          },
+          tx,
+        );
+      },
+      tx,
+    );
   }
 
   async declineLoan(
@@ -693,14 +714,14 @@ export class GLoanService {
       dto: DeclineLoanDto;
       actor: LoanActorContext;
     },
-    db: DbClient,
+    tx?: DBTransaction,
   ) {
     const { accountId, dto, actor } = params;
     const { tenantId, officeId } = actor;
 
     const result = await this.getLoanAccountDetails(
       { accountId, tenantId, officeId },
-      db,
+      tx,
     );
 
     const accountData = result?.account;
@@ -723,36 +744,41 @@ export class GLoanService {
       });
     }
 
-    await db.transaction(async (tx) => {
-      await tx
-        .update(Accounts)
-        .set({
-          status: AccountStatus.Rejected,
-          updatedAt: new Date(),
-        })
-        .where(eq(Accounts.id, accountId));
+    await executeTransaction(
+      this.accountRepo.dbClient,
+      async (tx) => {
+        await this.accountRepo.update(
+          eq(Accounts.id, accountId),
+          {
+            status: AccountStatus.Rejected,
+          },
+          tx,
+        );
 
-      await tx
-        .update(LoanDetails)
-        .set({
-          declineReason: dto.reason,
-          status: LoanStatus.Declined,
-          closedAt: new Date(),
-        })
-        .where(eq(LoanDetails.accountId, accountId));
-    });
+        await this.accountRepo.updateLoanDetails(
+          eq(LoanDetails.accountId, accountId),
+          {
+            declineReason: dto.reason,
+            status: LoanStatus.Declined,
+            closedAt: new Date(),
+          },
+          tx,
+        );
+      },
+      tx,
+    );
   }
 
   async undoApproval(
     params: { accountId: string; actor: LoanActorContext },
-    db: DbClient,
+    tx?: DBTransaction,
   ) {
     const { accountId, actor } = params;
     const { tenantId, officeId } = actor;
 
     const result = await this.getLoanAccountDetails(
       { accountId, tenantId, officeId },
-      db,
+      tx,
     );
 
     const accountData = result?.account;
@@ -777,32 +803,33 @@ export class GLoanService {
       });
     }
 
-    await db.transaction(async (tx) => {
-      await tx
-        .update(LoanDetails)
-        .set({
-          status: LoanStatus.Pending,
-          approvalNote: null,
-          declineReason: null,
-        })
-        .where(
+    await executeTransaction(
+      this.accountRepo.dbClient,
+      async (tx) => {
+        await this.accountRepo.updateLoanDetails(
           and(
             eq(LoanDetails.accountId, accountId),
             eq(LoanDetails.status, loanDetails.status),
             eq(LoanDetails.tenantId, tenantId),
-          ),
+          )!,
+          {
+            status: LoanStatus.Pending,
+            approvalNote: null,
+            declineReason: null,
+          },
+          tx,
         );
 
-      await tx
-        .update(Accounts)
-        .set({
-          status: AccountStatus.Pending,
-          updatedAt: new Date(),
-        })
-        .where(
-          and(eq(Accounts.id, accountId), eq(Accounts.tenantId, tenantId)),
+        await this.accountRepo.update(
+          and(eq(Accounts.id, accountId), eq(Accounts.tenantId, tenantId))!,
+          {
+            status: AccountStatus.Pending,
+          },
+          tx,
         );
-    });
+      },
+      tx,
+    );
   }
 
   async updateLoanDetails(
@@ -811,7 +838,7 @@ export class GLoanService {
       dto: UpdateLoanDetailsDto;
       actor: LoanActorContext;
     },
-    db: DbClient,
+    tx?: DBTransaction,
   ) {
     const { accountId, dto, actor } = params;
     const { tenantId, officeId } = actor;
@@ -820,12 +847,14 @@ export class GLoanService {
       account: resolvedAccount,
       product,
       loanDetails,
-    } = await this.gAccountService.resolveAccountDetailsWithConfig({
-      accountId,
-      tenantId,
-      officeId,
-      tx: db,
-    });
+    } = await this.gAccountService.resolveAccountDetailsWithConfig(
+      {
+        accountId,
+        tenantId,
+        officeId,
+      },
+      tx,
+    );
 
     if (
       !resolvedAccount ||
@@ -893,16 +922,16 @@ export class GLoanService {
       );
 
       if (linkedAccountIds.length > 0) {
-        const linkedAccounts = await db
-          .select()
-          .from(Accounts)
-          .where(
-            and(
+        const linkedAccounts = await this.accountRepo.findAll(
+          {
+            where: and(
               inArray(Accounts.id, linkedAccountIds),
               eq(Accounts.tenantId, tenantId),
               eq(Accounts.customerId, String(resolvedAccount.customerId)),
             ),
-          );
+          },
+          tx,
+        );
 
         if (linkedAccounts.length !== linkedAccountIds.length) {
           this.throwError({
@@ -925,20 +954,20 @@ export class GLoanService {
     );
 
     if (glCodesToFetch.length > 0) {
-      const glAccounts = await db
-        .select({
-          id: GeneralLedgers.id,
-          code: GeneralLedgers.code,
-          status: GeneralLedgers.status,
-        })
-        .from(GeneralLedgers)
-        .where(
-          and(
+      const glAccounts = await this.generalLedgerRepo.findAll(
+        {
+          selectFn: (table) => ({
+            id: table.id,
+            code: table.code,
+            status: table.status,
+          }),
+          where: and(
             inArray(GeneralLedgers.code, glCodesToFetch),
             eq(GeneralLedgers.tenantId, tenantId),
-            isNull(GeneralLedgers.deletedAt),
           ),
-        );
+        },
+        tx,
+      );
 
       if (dto.incomeGlCode) {
         const found = glAccounts.find((acc) => acc.code === dto.incomeGlCode);
@@ -965,68 +994,71 @@ export class GLoanService {
       }
     }
 
-    await db.transaction(async (tx) => {
-      if (dto.accountName) {
-        await db
-          .update(Accounts)
-          .set({
-            tenantId,
-            accountName: dto.accountName,
-            updatedAt: new Date(),
-          })
-          .where(and(eq(Accounts.id, accountId))!);
-      }
+    await executeTransaction(
+      this.accountRepo.dbClient,
+      async (tx) => {
+        if (dto.accountName) {
+          await this.accountRepo.update(
+            and(eq(Accounts.id, accountId))!,
+            {
+              accountName: dto.accountName.toUpperCase().trim(),
+            },
+            tx,
+          );
+        }
 
-      const principalMinor = dto.principalAmount
-        ? this.calc.toMinor(dto.principalAmount)
-        : undefined;
-      const chargeValueMajor = dto.chargeValue
-        ? this.calc.round(dto.chargeValue, 4)
-        : undefined;
+        const principalMinor = dto.principalAmount
+          ? this.calc.toMinor(dto.principalAmount)
+          : undefined;
+        const chargeValueMajor = dto.chargeValue
+          ? this.calc.round(dto.chargeValue, 4)
+          : undefined;
 
-      await tx
-        .update(LoanDetails)
-        .set({
-          tenantId,
-          ...(principalMinor && {
-            principalAmount: principalMinor,
-            outstandingBalance: principalMinor,
-          }),
-          ...(dto.tenor && { tenor: dto.tenor }),
-          ...(dto.repaymentFrequency && {
-            repaymentFrequency: dto.repaymentFrequency,
-          }),
-          ...(dto.interestRate !== undefined && {
-            interestRate: this.calc.round(dto.interestRate, this.DP),
-          }),
-          ...(dto.interestRateType && {
-            interestRateType: dto.interestRateType,
-          }),
-          ...(dto.chargeCalculationType && {
-            chargeCalculationType: dto.chargeCalculationType,
-          }),
-          ...(dto.chargeTime && { chargeTime: dto.chargeTime }),
-          ...(chargeValueMajor && { chargeValue: chargeValueMajor }),
-          ...(dto.moratoriumType && { moratoriumType: dto.moratoriumType }),
-          ...(dto.moratoriumPeriod !== undefined && {
-            moratoriumPeriod: dto.moratoriumPeriod,
-          }),
-          ...(dto.repaymentProcessingStrategy !== undefined && {
-            repaymentProcessingStrategy:
-              dto.repaymentProcessingStrategy ||
-              RepaymentProcessingStrategy.PCI,
-          }),
-          ...(dto.disbursementAccountId !== undefined && {
-            disbursementAccountId: dto.disbursementAccountId || null,
-          }),
-          ...(dto.repaymentAccountId !== undefined && {
-            repaymentAccountId: dto.repaymentAccountId || null,
-          }),
-          ...(incomeGlId && { incomeGlAccountId: incomeGlId }),
-          feeIncomeGlAccountId: feeGlId,
-        })
-        .where(eq(LoanDetails.accountId, accountId));
-    });
+        await this.accountRepo.updateLoanDetails(
+          eq(LoanDetails.accountId, accountId),
+          {
+            ...(principalMinor && {
+              principalAmount: principalMinor,
+              outstandingBalance: principalMinor,
+            }),
+            ...(dto.tenor && { tenor: dto.tenor }),
+            ...(dto.repaymentFrequency && {
+              repaymentFrequency: dto.repaymentFrequency,
+            }),
+            ...(dto.interestRate !== undefined && {
+              interestRate: this.calc.round(dto.interestRate, this.DP),
+            }),
+            ...(dto.interestRateType && {
+              interestRateType: dto.interestRateType,
+            }),
+            ...(dto.chargeCalculationType && {
+              chargeCalculationType: dto.chargeCalculationType,
+            }),
+            ...(dto.chargeTime && { chargeTime: dto.chargeTime }),
+            ...(chargeValueMajor && { chargeValue: chargeValueMajor }),
+            ...(dto.moratoriumType && { moratoriumType: dto.moratoriumType }),
+            ...(dto.moratoriumPeriod !== undefined && {
+              moratoriumPeriod: dto.moratoriumPeriod,
+            }),
+            ...(dto.repaymentProcessingStrategy !== undefined && {
+              repaymentProcessingStrategy:
+                dto.repaymentProcessingStrategy ||
+                RepaymentProcessingStrategy.PCI,
+            }),
+            ...(dto.disbursementAccountId !== undefined && {
+              disbursementAccountId: dto.disbursementAccountId || null,
+            }),
+            ...(dto.repaymentAccountId !== undefined && {
+              repaymentAccountId: dto.repaymentAccountId || null,
+            }),
+            ...(incomeGlId && { incomeGlAccountId: incomeGlId }),
+            feeIncomeGlAccountId: feeGlId,
+          },
+          tx,
+        );
+      },
+      tx,
+    );
   }
 
   async prepareDisbursement(
@@ -1035,7 +1067,7 @@ export class GLoanService {
       dto: DisburseLoanDto;
       actor: LoanActorContext;
     },
-    db: DbClient,
+    tx?: DBTransaction,
   ) {
     const { accountId, dto, actor } = params;
     const { tenantId, officeId, userId } = actor;
@@ -1045,12 +1077,14 @@ export class GLoanService {
       account: accountData,
       product,
       loanDetails,
-    } = await this.gAccountService.resolveAccountDetailsWithConfig({
-      accountId,
-      officeId,
-      tenantId,
-      tx: db,
-    });
+    } = await this.gAccountService.resolveAccountDetailsWithConfig(
+      {
+        accountId,
+        officeId,
+        tenantId,
+      },
+      tx,
+    );
 
     if (
       !accountData ||
@@ -1119,16 +1153,15 @@ export class GLoanService {
     let disbursementAccount: typeof Accounts.$inferSelect | null = null;
     let repaymentAccount: typeof Accounts.$inferSelect | null = null;
 
-    const targetAccounts = await db
-      .select()
-      .from(Accounts)
-      .where(
-        and(
+    const targetAccounts = await this.accountRepo.findAll(
+      {
+        where: and(
           inArray(Accounts.id, linkedAccountIds),
           eq(Accounts.tenantId, tenantId),
-          isNull(Accounts.deletedAt),
         ),
-      );
+      },
+      tx,
+    );
 
     if (targetAccounts.length !== linkedAccountIds.length) {
       this.throwError({
@@ -1199,13 +1232,15 @@ export class GLoanService {
         }
 
         const availableBalance =
-          await this.gAccountService.resolveAvailableBalance({
-            account: {
-              ...targetAcc,
-              tenantId: targetAcc.tenantId ?? tenantId,
+          await this.gAccountService.resolveAvailableBalance(
+            {
+              account: {
+                ...targetAcc,
+                tenantId: targetAcc.tenantId ?? tenantId,
+              },
             },
-            tx: db,
-          });
+            tx,
+          );
 
         const overdraftLimitMinor =
           this.calc.isGreaterThan(availableBalance, 0n) &&
@@ -1341,15 +1376,17 @@ export class GLoanService {
   }
 
   async finalizeDisbursement(
-    tx: DbClient,
     prepared: Awaited<ReturnType<GLoanService['prepareDisbursement']>>,
     userId: string,
+    tx?: DBTransaction,
   ) {
-    const [accountLoanDetail] = await tx
-      .select()
-      .from(LoanDetails)
-      .where(eq(LoanDetails.accountId, prepared.accountData.id))
-      .for('update');
+    const accountLoanDetail = await this.accountRepo.findOneLoanDetail(
+      {
+        where: eq(LoanDetails.accountId, prepared.accountData.id),
+        lock: 'update',
+      },
+      tx,
+    );
 
     if (!accountLoanDetail) {
       this.throwError({
@@ -1368,48 +1405,55 @@ export class GLoanService {
       });
     }
 
-    await tx.insert(Transactions).values({
-      id: uuidv7(),
-      tenantId: prepared.accountData.tenantId!,
-      senderAccountId: accountLoanDetail.accountId,
-      receiverAccountId: prepared.effectiveDisbursementAccountId,
-      amount: this.calc.toMinor(prepared.netDisbursementMajor),
-      fee:
-        prepared.isUpfrontFeeApplied && prepared.feeGlId
-          ? prepared.feeMinor
-          : BigInt('0'),
-      category: TransactionCategory.Withdrawal,
-      status: TransactionStatus.Successful,
-      reference: `${prepared.reference}_DEB`,
-      narration: prepared.narration,
-      officeId: prepared.accountData.officeId,
-      createdBy: userId,
-      createdAt: prepared.transactionAt,
-      updatedAt: prepared.transactionAt,
-    });
+    await this.transactionRepo.create(
+      {
+        id: uuidv7(),
+        tenantId: prepared.accountData.tenantId!,
+        senderAccountId: accountLoanDetail.accountId,
+        receiverAccountId: prepared.effectiveDisbursementAccountId,
+        amount: this.calc.toMinor(prepared.netDisbursementMajor),
+        fee:
+          prepared.isUpfrontFeeApplied && prepared.feeGlId
+            ? prepared.feeMinor
+            : BigInt('0'),
+        category: TransactionCategory.Withdrawal,
+        status: TransactionStatus.Successful,
+        reference: `${prepared.reference}_DEB`,
+        narration: prepared.narration,
+        officeId: prepared.accountData.officeId,
+        createdBy: userId,
+        createdAt: prepared.transactionAt,
+        updatedAt: prepared.transactionAt,
+      },
+      tx,
+    );
 
-    await tx
-      .update(LoanDetails)
-      .set({
+    await this.accountRepo.updateLoanDetails(
+      eq(LoanDetails.accountId, prepared.accountData.id),
+      {
         status: LoanStatus.Disbursed,
         disbursementAccountId: prepared.effectiveDisbursementAccountId,
         repaymentAccountId: prepared.effectiveRepaymentAccountId,
         feeIncomeGlAccountId: prepared.feeGlId,
         disbursedAt: prepared.disbursedAt,
-      })
-      .where(eq(LoanDetails.accountId, prepared.accountData.id));
+      },
+      tx,
+    );
 
-    await tx
-      .update(Accounts)
-      .set({
+    await this.accountRepo.update(
+      eq(Accounts.id, prepared.accountData.id),
+      {
         status: AccountStatus.Active,
         bookBalance: this.calc.toMinor(
           this.calc.multiply(prepared.principalMajor, '-1'),
         ),
         updatedAt: prepared.transactionAt,
-      })
-      .where(eq(Accounts.id, prepared.accountData.id));
+      },
+      tx,
+    );
 
-    await tx.insert(LoanSchedules).values(prepared.scheduleRecords);
+    await (tx ?? this.accountRepo.dbClient)
+      .insert(LoanSchedules)
+      .values(prepared.scheduleRecords);
   }
 }

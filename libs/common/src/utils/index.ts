@@ -11,7 +11,11 @@ import {
   GlNormalBalance,
   Resources,
 } from '@libs/database';
-import { RolePermissions } from '@libs/database/drizzle/types';
+import {
+  DBClient,
+  DBTransaction,
+  RolePermissions,
+} from '@libs/database/drizzle/types';
 
 import { PaginationMeta } from '../types';
 
@@ -393,4 +397,13 @@ export function toCamelCase(input: string): string {
     first +
     rest.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join('')
   );
+}
+
+export async function executeTransaction<T>(
+  db: DBClient,
+  callBackFn: (tx: DBTransaction) => Promise<T>,
+  tx?: DBTransaction,
+): Promise<T> {
+  if (tx) return callBackFn(tx);
+  return 'transaction' in db ? db.transaction(callBackFn) : callBackFn(db);
 }

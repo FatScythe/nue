@@ -1,10 +1,11 @@
 import { Injectable } from '@nestjs/common';
 
 import { plainToInstance } from 'class-transformer';
-import { and, eq, ilike, isNull, or, SQL } from 'drizzle-orm';
+import { and, eq, ilike, or, SQL } from 'drizzle-orm';
 import moment from 'moment';
 
 import {
+  AccountProductRepository,
   AccountProductStatus,
   AccountProductType,
   AccountStatus,
@@ -12,6 +13,7 @@ import {
   CustomerRepository,
   CustomerStatus,
   CustomerType,
+  GeneralLedgerRepository,
   GeneralLedgers,
   GlStatus,
   RedisService,
@@ -59,6 +61,8 @@ export class CustomerService {
 
   constructor(
     private readonly customerRepo: CustomerRepository,
+    private readonly glrepo: GeneralLedgerRepository,
+    private readonly accountProductRepo: AccountProductRepository,
     private readonly calc: Calculator,
     private readonly gAccountService: GAccountService,
     private readonly gCustomerService: GCustomerService,
@@ -93,8 +97,6 @@ export class CustomerService {
      * customer and optional initial savings account must succeed or fail together...
      */
     await dbClient.transaction(async (tx) => {
-      const txClient = tx;
-
       const createdCustomer = await this.gCustomerService.createCustomerRecord(
         {
           tenantId,
@@ -138,21 +140,20 @@ export class CustomerService {
         let cashGlId: string | null = null;
 
         if (dto.cashGlCode) {
-          const [glAccount] = await txClient
-            .select({
-              id: GeneralLedgers.id,
-              code: GeneralLedgers.code,
-              status: GeneralLedgers.status,
-            })
-            .from(GeneralLedgers)
-            .where(
-              and(
+          const glAccount = await this.glrepo.findOne(
+            {
+              selectFn: (table) => ({
+                id: table.id,
+                code: table.code,
+                status: table.status,
+              }),
+              where: and(
                 eq(GeneralLedgers.code, dto.cashGlCode),
                 eq(GeneralLedgers.tenantId, tenantId),
-                isNull(GeneralLedgers.deletedAt),
               ),
-            )
-            .limit(1);
+            },
+            tx,
+          );
 
           if (!glAccount) {
             throwBadRequest('invalid opening balance gl code', {
@@ -169,16 +170,15 @@ export class CustomerService {
           cashGlId = glAccount.id;
         }
 
-        const [savingsProduct] = await txClient
-          .select()
-          .from(AccountProducts)
-          .where(
-            and(
+        const savingsProduct = await this.accountProductRepo.findOne(
+          {
+            where: and(
               eq(AccountProducts.id, dto.savingsAccountProductId),
               eq(AccountProducts.tenantId, tenantId),
             ),
-          )
-          .limit(1);
+          },
+          tx,
+        );
 
         if (!savingsProduct) {
           throwBadRequest('invalid account product id', {
@@ -286,7 +286,7 @@ export class CustomerService {
                 ? { accountDetails: resolvedDetails }
                 : {}),
             },
-            dbClient,
+            tx,
           );
         }
 
@@ -317,8 +317,6 @@ export class CustomerService {
       ...(isDefined<number>(officeId)
         ? [eq(Customers.officeId, officeId)]
         : []),
-      isNull(Customers.deletedAt),
-      isNull(Customers.deletedAt),
     ];
 
     if (dto.type) {
@@ -344,13 +342,11 @@ export class CustomerService {
 
     const whereClause = and(...conditions);
 
-    const customerRecords = await this.customerRepo.findAll({
+    const [customerRecords, totalCount] = await this.customerRepo.findAndCount({
       where: whereClause,
       limit,
       offset,
     });
-
-    const totalCount = await this.customerRepo.count(whereClause);
 
     const formattedCustomers = customerRecords.map((customer) => ({
       ...customer,
@@ -380,8 +376,6 @@ export class CustomerService {
       where: and(
         eq(Customers.id, customerId),
         eq(Customers.tenantId, user.tenantId!),
-        isNull(Customers.deletedAt),
-        isNull(Customers.deletedAt),
       ),
       selectFn: (table) => ({
         customer: {
@@ -415,13 +409,7 @@ export class CustomerService {
         },
       }),
       joinFn: (query) =>
-        query.leftJoin(
-          Accounts,
-          and(
-            eq(Customers.id, Accounts.customerId),
-            isNull(Accounts.deletedAt),
-          ),
-        ),
+        query.leftJoin(Accounts, and(eq(Customers.id, Accounts.customerId))),
     });
 
     if (!rows || rows.length === 0) {
@@ -463,7 +451,6 @@ export class CustomerService {
               lienAmount: row.account.lienAmount,
               officeId: firstCustomer.officeId,
             },
-            tx: this.db,
           });
 
         const availableBalance =
@@ -478,7 +465,6 @@ export class CustomerService {
             },
             product,
             accountDetails: savingsDetails ?? loanDetails,
-            tx: this.db,
           });
 
         return {
@@ -538,8 +524,6 @@ export class CustomerService {
       where: and(
         eq(Customers.id, customerId),
         eq(Customers.tenantId, user.tenantId!),
-        isNull(Customers.deletedAt),
-        isNull(Customers.deletedAt),
       ),
       selectFn: (table) => ({
         id: table.id,
@@ -617,27 +601,24 @@ export class CustomerService {
   }) {
     const tenantId = user.tenantId!;
 
-    await this.gCustomerService.updateCustomerRecord(
-      {
-        customerId,
-        tenantId,
-        officeId: user.officeId,
-        firstName: dto.firstName,
-        lastName: dto.lastName,
-        middleName: dto.middleName,
-        dateOfBirth: dto.dateOfBirth,
-        gender: dto.gender,
-        businessName: dto.businessName,
-        dateOfIncorporation: dto.dateOfIncorporation,
-        phoneNumber: dto.phoneNumber,
-        street: dto.street,
-        state: dto.state,
-        city: dto.city,
-        country: dto.country,
-        externalId: dto.externalId,
-      },
-      this.db,
-    );
+    await this.gCustomerService.updateCustomerRecord({
+      customerId,
+      tenantId,
+      officeId: user.officeId,
+      firstName: dto.firstName,
+      lastName: dto.lastName,
+      middleName: dto.middleName,
+      dateOfBirth: dto.dateOfBirth,
+      gender: dto.gender,
+      businessName: dto.businessName,
+      dateOfIncorporation: dto.dateOfIncorporation,
+      phoneNumber: dto.phoneNumber,
+      street: dto.street,
+      state: dto.state,
+      city: dto.city,
+      country: dto.country,
+      externalId: dto.externalId,
+    });
 
     return plainToInstance(GenericRespDto, {
       message: 'customer profile updated successfully',
@@ -650,15 +631,12 @@ export class CustomerService {
   ): Promise<ActivateCustomerResponseDto> {
     const tenantId = user.tenantId!;
 
-    await this.gCustomerService.activateCustomerRecord(
-      {
-        customerId,
-        tenantId,
-        officeId: user.officeId,
-        approvedBy: user.id,
-      },
-      this.db,
-    );
+    await this.gCustomerService.activateCustomerRecord({
+      customerId,
+      tenantId,
+      officeId: user.officeId,
+      approvedBy: user.id,
+    });
 
     return plainToInstance(ActivateCustomerResponseDto, {
       message: 'customer activated successfully',
@@ -680,7 +658,6 @@ export class CustomerService {
       where: and(
         eq(Customers.id, customerId),
         eq(Customers.tenantId, tenantId),
-        isNull(Customers.deletedAt),
       ),
     });
 
@@ -697,20 +674,16 @@ export class CustomerService {
         tenantId,
         targetTier: dto.targetTier,
         customer,
-        tx: this.db,
         redisService: this.redisService,
       });
     }
 
-    await this.gCustomerService.upgradeCustomerTier(
-      {
-        customer,
-        tenantId,
-        targetTier: dto.targetTier,
-        officeId: user.officeId,
-      },
-      this.db,
-    );
+    await this.gCustomerService.upgradeCustomerTier({
+      customer,
+      tenantId,
+      targetTier: dto.targetTier,
+      officeId: user.officeId,
+    });
 
     return {
       message: `Customer upgraded to tier ${dto.targetTier}`,
@@ -726,15 +699,12 @@ export class CustomerService {
     dto: ChangeCustomerTierDto;
     user: ApiReqUser;
   }) {
-    await this.gCustomerService.downgradeCustomerTier(
-      {
-        customerId,
-        tenantId: user.tenantId!,
-        targetTier: dto.targetTier,
-        officeId: user.officeId,
-      },
-      this.db,
-    );
+    await this.gCustomerService.downgradeCustomerTier({
+      customerId,
+      tenantId: user.tenantId!,
+      targetTier: dto.targetTier,
+      officeId: user.officeId,
+    });
 
     return {
       message: `Customer downgraded to tier ${dto.targetTier}`,

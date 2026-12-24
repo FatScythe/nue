@@ -1,12 +1,13 @@
 import { Module } from '@nestjs/common';
 
+import { DatabaseModule } from '@libs/database';
 import { CalculatorModule } from '@libs/common';
 
 import { GAccountModule } from '../account/account.module';
 import { GLienService } from './lien.service';
 
 @Module({
-  imports: [CalculatorModule, GAccountModule],
+  imports: [DatabaseModule, CalculatorModule, GAccountModule],
   providers: [GLienService],
   exports: [GLienService],
 })

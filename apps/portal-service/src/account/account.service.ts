@@ -1,10 +1,11 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 
 import { plainToInstance } from 'class-transformer';
-import { and, desc, eq, inArray, isNull, like } from 'drizzle-orm';
+import { and, desc, eq, inArray, like } from 'drizzle-orm';
 import moment from 'moment';
 
 import {
+  AccountProductRepository,
   AccountProducts,
   AccountProductStatus,
   AccountProductType,
@@ -13,8 +14,10 @@ import {
   AccountStatus,
   ChargeCalculationType,
   ChargeTime,
+  CustomerRepository,
   Customers,
   CustomerStatus,
+  GeneralLedgerRepository,
   GeneralLedgers,
   GlStatus,
   LoanStatus,
@@ -51,6 +54,9 @@ export class AccountService {
 
   constructor(
     private readonly accountRepo: AccountRepository,
+    private readonly glRepo: GeneralLedgerRepository,
+    private readonly customerRepo: CustomerRepository,
+    private readonly accountProductRepo: AccountProductRepository,
     private readonly calc: Calculator,
     private readonly gAccountService: GAccountService,
     private readonly accountingService: AccountingService,
@@ -75,26 +81,22 @@ export class AccountService {
     const userId = user.sub;
     const officeId = user.officeId;
 
-    const [customer] = await this.db
-      .select({
-        id: Customers.id,
-        firstName: Customers.firstName,
-        lastName: Customers.lastName,
-        middleName: Customers.middleName,
-        officeId: Customers.officeId,
-      })
-      .from(Customers)
-      .where(
-        and(
-          eq(Customers.id, dto.customerId),
-          eq(Customers.tenantId, tenantId),
-          eq(Customers.status, CustomerStatus.Active),
-          isNull(Customers.deletedAt),
-        ),
-      )
-      .limit(1);
+    const customer = await this.customerRepo.findOne({
+      selectFn: (table) => ({
+        id: table.id,
+        status: table.status,
+        firstName: table.firstName,
+        lastName: table.lastName,
+        middleName: table.middleName,
+        officeId: table.officeId,
+      }),
+      where: and(
+        eq(Customers.id, dto.customerId),
+        eq(Customers.tenantId, tenantId),
+      ),
+    });
 
-    if (!customer) {
+    if (!customer || customer.status !== CustomerStatus.Active) {
       throwBadRequest('Invalid customer', 'CSA001');
     }
 
@@ -105,16 +107,12 @@ export class AccountService {
     }
 
     // fetch the account product...
-    const [accountProduct] = await this.db
-      .select()
-      .from(AccountProducts)
-      .where(
-        and(
-          eq(AccountProducts.id, dto.productId),
-          eq(AccountProducts.tenantId, tenantId),
-        ),
-      )
-      .limit(1);
+    const accountProduct = await this.accountProductRepo.findOne({
+      where: and(
+        eq(AccountProducts.id, dto.productId),
+        eq(AccountProducts.tenantId, tenantId),
+      ),
+    });
 
     if (!accountProduct) {
       throwBadRequest('Invalid account product', 'CSA002');
@@ -148,17 +146,16 @@ export class AccountService {
         throwBadRequest('Please provide cash gl code', 'CSA006');
       }
 
-      const [cashGl] = await this.db
-        .select({ id: GeneralLedgers.id, status: GeneralLedgers.status })
-        .from(GeneralLedgers)
-        .where(
-          and(
-            eq(GeneralLedgers.code, dto.cashGlCode),
-            eq(GeneralLedgers.tenantId, tenantId),
-            isNull(GeneralLedgers.deletedAt),
-          ),
-        )
-        .limit(1);
+      const cashGl = await this.glRepo.findOne({
+        selectFn: (table) => ({
+          id: table.id,
+          status: table.status,
+        }),
+        where: and(
+          eq(GeneralLedgers.code, dto.cashGlCode),
+          eq(GeneralLedgers.tenantId, tenantId),
+        ),
+      });
 
       if (!cashGl) {
         throwBadRequest(
@@ -290,16 +287,12 @@ export class AccountService {
     const officeId = user.officeId;
 
     // fetch and validate the account product template to inherit GL mappings and limits...
-    const [accountProduct] = await this.db
-      .select()
-      .from(AccountProducts)
-      .where(
-        and(
-          eq(AccountProducts.id, dto.productId),
-          eq(AccountProducts.tenantId, tenantId),
-        ),
-      )
-      .limit(1);
+    const accountProduct = await this.accountProductRepo.findOne({
+      where: and(
+        eq(AccountProducts.id, dto.productId),
+        eq(AccountProducts.tenantId, tenantId),
+      ),
+    });
 
     if (!accountProduct) {
       throwBadRequest('Invalid account product', 'CLA001');
@@ -346,26 +339,22 @@ export class AccountService {
       productMaxTenor: accountProduct.maxTenor,
     });
 
-    const [customer] = await this.db
-      .select({
-        id: Customers.id,
-        firstName: Customers.firstName,
-        lastName: Customers.lastName,
-        middleName: Customers.middleName,
-        officeId: Customers.officeId,
-      })
-      .from(Customers)
-      .where(
-        and(
-          eq(Customers.id, dto.customerId),
-          eq(Customers.tenantId, tenantId),
-          eq(Customers.status, CustomerStatus.Active),
-          isNull(Customers.deletedAt),
-        ),
-      )
-      .limit(1);
+    const customer = await this.customerRepo.findOne({
+      selectFn: (table) => ({
+        id: table.id,
+        status: table.status,
+        firstName: table.firstName,
+        lastName: table.lastName,
+        middleName: table.middleName,
+        officeId: table.officeId,
+      }),
+      where: and(
+        eq(Customers.id, dto.customerId),
+        eq(Customers.tenantId, tenantId),
+      ),
+    });
 
-    if (!customer) {
+    if (!customer || customer.status !== CustomerStatus.Active) {
       throwBadRequest('Invalid Customer', 'CLA006');
     }
 
@@ -504,7 +493,6 @@ export class AccountService {
     const conditions = [
       eq(Accounts.tenantId, tenantId),
       ...(isDefined<number>(officeId) ? [eq(Accounts.officeId, officeId)] : []),
-      isNull(Accounts.deletedAt),
     ];
 
     if (query.customerId) {
@@ -525,18 +513,16 @@ export class AccountService {
     }
 
     const whereClause = and(...conditions);
-    const totalCount = await this.accountRepo.count(whereClause);
 
-    const rows = await this.db
-      .select()
-      .from(Accounts)
-      .where(whereClause)
-      .limit(limit)
-      .offset(offset)
-      .orderBy(desc(Accounts.createdAt));
+    const [data, totalCount] = await this.accountRepo.findAndCount({
+      where: whereClause,
+      limit,
+      offset,
+      orderBy: desc(Accounts.createdAt),
+    });
 
     return plainToInstance(Object, {
-      data: rows,
+      data,
       meta: calculatePaginationMeta(totalCount, page, limit),
     });
   }
@@ -546,11 +532,7 @@ export class AccountService {
     const officeId = user.officeId;
 
     const account = await this.accountRepo.findOne({
-      where: and(
-        eq(Accounts.id, accountId),
-        eq(Accounts.tenantId, tenantId),
-        isNull(Accounts.deletedAt),
-      ),
+      where: and(eq(Accounts.id, accountId), eq(Accounts.tenantId, tenantId)),
     });
 
     if (!account) {
@@ -575,7 +557,6 @@ export class AccountService {
         tenantId,
         officeId,
         account,
-        tx: this.db,
       },
     );
 
@@ -584,7 +565,6 @@ export class AccountService {
         account,
         product: resolved.product,
         accountDetails: resolved.savingsDetails ?? resolved.loanDetails,
-        tx: this.db,
       },
     );
 
@@ -610,11 +590,7 @@ export class AccountService {
     const officeId = user.officeId;
 
     const account = await this.accountRepo.findOne({
-      where: and(
-        eq(Accounts.id, accountId),
-        eq(Accounts.tenantId, tenantId),
-        isNull(Accounts.deletedAt),
-      ),
+      where: and(eq(Accounts.id, accountId), eq(Accounts.tenantId, tenantId)),
     });
 
     if (!account) {
@@ -645,29 +621,26 @@ export class AccountService {
       };
     }
 
-    await this.gAccountService.applyAccountUpdate(
-      {
-        account,
-        patch: {
-          ...(dto.status
-            ? {
-                approvedBy: user.sub,
-                status: dto.status,
-                activationDate: dto.activationDate
-                  ? moment(dto.activationDate, DATE_FORMAT).toDate()
-                  : new Date(),
-              }
-            : {
-                accountName: dto.accountName,
-                postNoCredit: dto.postNoCredit,
-                postNoDebit: dto.postNoDebit,
-                restrictionReason: dto.restrictionReason,
-                reference: dto.reference,
-              }),
-        },
+    await this.gAccountService.applyAccountUpdate({
+      account,
+      patch: {
+        ...(dto.status
+          ? {
+              approvedBy: user.sub,
+              status: dto.status,
+              activationDate: dto.activationDate
+                ? moment(dto.activationDate, DATE_FORMAT).toDate()
+                : new Date(),
+            }
+          : {
+              accountName: dto.accountName,
+              postNoCredit: dto.postNoCredit,
+              postNoDebit: dto.postNoDebit,
+              restrictionReason: dto.restrictionReason,
+              reference: dto.reference,
+            }),
       },
-      this.db,
-    );
+    });
 
     return { message: 'Account updated successfully' };
   }

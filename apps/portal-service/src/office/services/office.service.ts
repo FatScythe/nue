@@ -55,11 +55,11 @@ export class OfficeService {
   async findAll(dto: GetOfficesDto, user: PortalReqUser) {
     const tenantId = user.tenantId!;
 
-    const officesMap = await this.gOfficeService.getTenantOffices(
+    const officesMap = await this.gOfficeService.getTenantOffices({
       tenantId,
-      this.db,
-      this.redisService,
-    );
+
+      redisService: this.redisService,
+    });
 
     let items = Array.from(officesMap.values());
 
@@ -114,12 +114,12 @@ export class OfficeService {
   ): Promise<OfficeResponse> {
     const tenantId = user.tenantId!;
 
-    const office = await this.gOfficeService.getTenantOfficeById(
+    const office = await this.gOfficeService.getTenantOfficeById({
       tenantId,
       officeId,
-      this.db,
-      this.redisService,
-    );
+
+      redisService: this.redisService,
+    });
 
     if (!office) {
       throwNotFound(`Office not found`, 'OFFICE_NOT_FOUND', { officeId });
@@ -153,17 +153,17 @@ export class OfficeService {
     }
 
     if (dto.isHeadOffice) {
-      await this.gOfficeService.updateTenantOfficeCache(
+      await this.gOfficeService.updateTenantOfficeCache({
         tenantId,
-        this.db,
-        this.redisService,
-      );
+
+        redisService: this.redisService,
+      });
     } else {
-      await this.gOfficeService.upsertTenantOfficeInCache(
+      await this.gOfficeService.upsertTenantOfficeInCache({
         tenantId,
-        createdOffice,
-        this.redisService,
-      );
+        office: createdOffice,
+        redisService: this.redisService,
+      });
     }
 
     return this.toOfficeResponse(createdOffice);
@@ -175,14 +175,12 @@ export class OfficeService {
     user: PortalReqUser,
   ): Promise<OfficeResponse> {
     const tenantId = user.tenantId!;
-    const dbClient = this.db;
 
-    const existing = await this.gOfficeService.getTenantOfficeById(
+    const existing = await this.gOfficeService.getTenantOfficeById({
       tenantId,
       officeId,
-      dbClient,
-      this.redisService,
-    );
+      redisService: this.redisService,
+    });
 
     if (!existing) {
       throwNotFound('Office not found', 'OFFICE_NOT_FOUND', { officeId });
@@ -247,11 +245,11 @@ export class OfficeService {
       });
     }
 
-    await this.gOfficeService.upsertTenantOfficeInCache(
+    await this.gOfficeService.upsertTenantOfficeInCache({
       tenantId,
-      updatedOffice,
-      this.redisService,
-    );
+      office: updatedOffice,
+      redisService: this.redisService,
+    });
 
     return this.toOfficeResponse(updatedOffice);
   }
@@ -264,12 +262,11 @@ export class OfficeService {
 
     const dbClient = this.db;
 
-    const existing = await this.gOfficeService.getTenantOfficeById(
+    const existing = await this.gOfficeService.getTenantOfficeById({
       tenantId,
       officeId,
-      dbClient,
-      this.redisService,
-    );
+      redisService: this.redisService,
+    });
 
     if (!existing) {
       throwNotFound('Office  not found', 'OFFICE_NOT_FOUND', { officeId });
@@ -321,18 +318,16 @@ export class OfficeService {
     }
 
     const [previousHq, nextHq] = await Promise.all([
-      this.gOfficeService.getTenantOfficeById(
+      this.gOfficeService.getTenantOfficeById({
         tenantId,
-        previousHeadOfficeId,
-        this.db,
-        this.redisService,
-      ),
-      this.gOfficeService.getTenantOfficeById(
+        officeId: previousHeadOfficeId,
+        redisService: this.redisService,
+      }),
+      this.gOfficeService.getTenantOfficeById({
         tenantId,
-        newHeadOfficeId,
-        this.db,
-        this.redisService,
-      ),
+        officeId: newHeadOfficeId,
+        redisService: this.redisService,
+      }),
     ]);
 
     if (!previousHq) {
@@ -360,8 +355,6 @@ export class OfficeService {
     }
 
     const updated = await this.db.transaction(async (tx) => {
-      const now = new Date();
-
       await this.officeRepo.update(
         and(
           eq(Offices.id, previousHeadOfficeId),
@@ -370,7 +363,6 @@ export class OfficeService {
         )!,
         {
           isHeadOffice: false,
-          updatedAt: now,
         },
         tx,
       );
@@ -384,7 +376,6 @@ export class OfficeService {
         {
           isHeadOffice: true,
           parentId: null,
-          updatedAt: now,
         },
         tx,
       );
@@ -392,11 +383,10 @@ export class OfficeService {
       return promoted;
     });
 
-    await this.gOfficeService.updateTenantOfficeCache(
+    await this.gOfficeService.updateTenantOfficeCache({
       tenantId,
-      this.db,
-      this.redisService,
-    );
+      redisService: this.redisService,
+    });
 
     return this.toOfficeResponse(updated);
   }

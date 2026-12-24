@@ -3,7 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { and, eq, isNull } from 'drizzle-orm';
 import moment from 'moment';
 
-import { Accounts, LienRepository } from '@libs/database';
+import { AccountRepository, Accounts, LienRepository } from '@libs/database';
 import {
   Calculator,
   emptyPaginatedResponse,
@@ -27,6 +27,7 @@ export class LienService {
 
   constructor(
     private readonly lienRepo: LienRepository,
+    private readonly accountRepo: AccountRepository,
     private readonly gLienService: GLienService,
     private readonly gOfficeService: GOfficeService,
     private readonly backgroundProcess: BackgroundProcess,
@@ -51,7 +52,6 @@ export class LienService {
         userOfficeId: userOfficeId,
         tenantId,
       },
-      this.db,
       false,
     );
 
@@ -60,17 +60,13 @@ export class LienService {
 
     let accountId = query.accountId?.trim();
     if (!accountId && query.accountNumber?.trim()) {
-      const [account] = await this.db
-        .select({ id: Accounts.id })
-        .from(Accounts)
-        .where(
-          and(
-            eq(Accounts.accountNumber, query.accountNumber.trim()),
-            eq(Accounts.tenantId, user.tenantId!),
-            isNull(Accounts.deletedAt),
-          ),
-        )
-        .limit(1);
+      const account = await this.accountRepo.findOne({
+        selectFn: (account) => ({ id: account.id }),
+        where: and(
+          eq(Accounts.accountNumber, query.accountNumber.trim()),
+          eq(Accounts.tenantId, user.tenantId!),
+        ),
+      });
 
       if (!account) {
         return emptyPaginatedResponse(page, limit);
@@ -78,18 +74,15 @@ export class LienService {
       accountId = account.id;
     }
 
-    const { data, meta } = await this.gLienService.getAllLien(
-      {
-        tenantId: user.tenantId!,
-        page,
-        limit,
-        accountId,
-        officeId,
-        status: query.status,
-        reference: query.reference,
-      },
-      this.db,
-    );
+    const { data, meta } = await this.gLienService.getAllLien({
+      tenantId: user.tenantId!,
+      page,
+      limit,
+      accountId,
+      officeId,
+      status: query.status,
+      reference: query.reference,
+    });
 
     return {
       data,
@@ -133,17 +126,14 @@ export class LienService {
       );
     }
 
-    const { data: liens, meta } = await this.gLienService.getAccountLien(
-      {
-        tenantId: user.tenantId!,
-        accountId,
-        page: query.page,
-        limit: query.limit,
-        status: query.status,
-        reference: query.reference,
-      },
-      this.db,
-    );
+    const { data: liens, meta } = await this.gLienService.getAccountLien({
+      tenantId: user.tenantId!,
+      accountId,
+      page: query.page,
+      limit: query.limit,
+      status: query.status,
+      reference: query.reference,
+    });
 
     return {
       data: {
@@ -155,14 +145,11 @@ export class LienService {
   }
 
   async getSingleLien(lienId: string, user: PortalReqUser) {
-    const lien = await this.gLienService.getSingleLien(
-      {
-        lienId,
-        tenantId: user.tenantId!,
-        officeId: user.officeId,
-      },
-      this.db,
-    );
+    const lien = await this.gLienService.getSingleLien({
+      lienId,
+      tenantId: user.tenantId!,
+      officeId: user.officeId,
+    });
 
     return {
       data: lien,
@@ -170,20 +157,17 @@ export class LienService {
   }
 
   async placeLien(dto: PlaceLienDto, user: PortalReqUser) {
-    const lien = await this.gLienService.placeLien(
-      {
-        tenantId: user.tenantId!,
-        userId: user.sub,
-        officeId: user.officeId,
-        accountId: dto.accountId,
-        amountMajor: dto.amount,
-        reason: dto.reason,
-        reference: dto.reference,
-        expiresAt: dto.expiresAt,
-        approvedBy: user.sub,
-      },
-      this.db,
-    );
+    const lien = await this.gLienService.placeLien({
+      tenantId: user.tenantId!,
+      userId: user.sub,
+      officeId: user.officeId,
+      accountId: dto.accountId,
+      amountMajor: dto.amount,
+      reason: dto.reason,
+      reference: dto.reference,
+      expiresAt: dto.expiresAt,
+      approvedBy: user.sub,
+    });
 
     const MAX_EXPIRATION_HOURS = LIEN_EXPIRATION_SWEEP_HOURS;
     if (lien.expiresAt) {
@@ -215,18 +199,15 @@ export class LienService {
   }
 
   async releaseLien(lienId: string, user: PortalReqUser) {
-    await this.gLienService.releaseLien(
-      {
-        lienId,
-        tenantId: user.tenantId!,
-        userId: user.sub,
-        officeId: user.officeId,
-      },
-      this.db,
-    );
+    await this.gLienService.releaseLien({
+      lienId,
+      tenantId: user.tenantId!,
+      userId: user.sub,
+      officeId: user.officeId,
+    });
 
     return {
-      message: 'lien released and funds unlocked',
+      message: 'Lien released and funds unlocked',
     };
   }
 }

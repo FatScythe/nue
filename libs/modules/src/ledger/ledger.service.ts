@@ -11,23 +11,26 @@ import {
   sql,
   SQL,
 } from 'drizzle-orm';
-import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import moment from 'moment';
 import { uuidv7 } from 'uuidv7';
 
 import {
   AccountProducts,
+  AccountRepository,
   Accounts,
-  DbClient,
+  DBClient,
   DBTransaction,
   extractPgError,
+  GeneralLedgerRepository,
   GeneralLedgers,
   GlCategory,
   GlNormalBalance,
   GlStatus,
   IDX_GL_UNIQUE_TENANT_CODE,
   JournalEntries,
+  JournalEntryLineRepository,
   JournalEntryLines,
+  JournalEntryRepository,
   JournalEntryStatus,
   LoanDetails,
   PgErrorCode,
@@ -35,20 +38,18 @@ import {
   SavingsDetails,
   throwAccountPgError,
   throwGeneralLedgerPgError,
-  throwJournalEntryLinePgError,
-  throwJournalEntryPgError,
-  throwTransactionPgError,
   TransactionCategory,
+  TransactionRepository,
   Transactions,
   TransactionStatus,
 } from '@libs/database';
-import * as schema from '@libs/database/drizzle/schemas';
 import {
   calculatePaginationMeta,
   Calculator,
   containsSpecialChars,
   CoreException,
   DATE_FORMAT,
+  executeTransaction,
   getDefaultNormalBalance,
   isDefined,
   isNumber,
@@ -59,6 +60,7 @@ import { IdempotencyService } from '@libs/idempotency';
 
 import { GAccountService } from '../account/account.service';
 import { GKycService } from '../kyc/kyc.service';
+import { throwLibModuleError } from '../utils';
 
 export enum TransferDirection {
   AccountToGl = 'account_to_gl',
@@ -126,6 +128,11 @@ export class GLedgerService {
   private readonly DP = 2;
 
   constructor(
+    private readonly glRepo: GeneralLedgerRepository,
+    private readonly transactionRepo: TransactionRepository,
+    private readonly accountRepo: AccountRepository,
+    private readonly journalEntryRepo: JournalEntryRepository,
+    private readonly journalEntryLineRepo: JournalEntryLineRepository,
     private readonly calc: Calculator,
     private readonly gAccountService: GAccountService,
     private readonly gKycService: GKycService,
@@ -138,18 +145,22 @@ export class GLedgerService {
     httpStatus?: HttpStatus;
     details?: Record<string, unknown>;
   }): never {
-    const { message, code, httpStatus, details } = data;
-    throw new CoreException({
-      code: code ?? 'GCS',
+    const {
       message,
-      layer: 'LIB',
+      code = 'GLDG',
+      httpStatus = HttpStatus.BAD_REQUEST,
+      details,
+    } = data;
+    return throwLibModuleError({
+      code,
+      message,
       module: 'LEDGER',
-      httpStatus: httpStatus ?? HttpStatus.BAD_REQUEST,
+      httpStatus,
       details,
     });
   }
 
-  async createGl(params: CreateGlParams, dbClient: DbClient) {
+  async createGl(params: CreateGlParams, dbClient: DBClient) {
     const code = params.code.trim();
     const name = params.name.trim();
 
@@ -240,7 +251,7 @@ export class GLedgerService {
     }
   }
 
-  async getGls(params: GetGlsParams, dbClient: DbClient) {
+  async getGls(params: GetGlsParams, dbClient: DBClient) {
     const page = Math.max(1, Number(params.page) || 1);
     const limit = Math.min(100, Math.max(1, Number(params.limit) || 10));
     const offset = (page - 1) * limit;
@@ -326,7 +337,7 @@ export class GLedgerService {
   }: {
     glId: string;
     tenantId: number;
-    dbClient: DbClient;
+    dbClient: DBClient;
   }) {
     const [gl] = await dbClient
       .select()
@@ -373,7 +384,7 @@ export class GLedgerService {
     };
   }
 
-  async getGlTransactions(params: GetGlTransactionsParams, dbClient: DbClient) {
+  async getGlTransactions(params: GetGlTransactionsParams, dbClient: DBClient) {
     const page = Math.max(1, Number(params.page) || 1);
     const limit = Math.min(100, Math.max(1, Number(params.limit) || 10));
     const offset = (page - 1) * limit;
@@ -495,7 +506,7 @@ export class GLedgerService {
   }: {
     params: UpdateGlParams;
     glRecord?: typeof GeneralLedgers.$inferSelect;
-    dbClient: DbClient;
+    dbClient: DBClient;
   }) {
     const { glId, tenantId, updatedBy, patch } = params;
 
@@ -648,10 +659,11 @@ export class GLedgerService {
       requestPath: string;
       idempotencyKey?: string;
     },
-    db: DbClient,
     redisService: RedisService,
     idempotencyService: IdempotencyService | null,
+    tx?: DBTransaction,
   ): Promise<PostLedgerResult> {
+    const dbClient = this.glRepo.dbClient;
     const lockTtlSeconds = 300; // 5mins...
     const STATEMENT_TIMEOUT_MS = 5_000; // 5secs...
     const lockIdentifier = context.idempotencyKey ?? payload.referenceNumber;
@@ -693,7 +705,7 @@ export class GLedgerService {
           context.requestPath,
           context.idempotencyKey,
           requestHash,
-          db,
+          dbClient,
         );
 
         if (claim.action === 'REPLAY') {
@@ -703,11 +715,9 @@ export class GLedgerService {
         idempotencyKeyId = claim.idempotencyKeyId;
       }
 
-      const dbClient = db as unknown as NodePgDatabase<typeof schema>;
       const prepared = this.validateAndTransformPayload(payload);
 
-      const executeTransfer = async (tx: DbClient) => {
-        const txClient = tx as unknown as DBTransaction;
+      const executeTransfer = async (tx: DBTransaction) => {
         const { userId, tenantId, officeId } = context;
         const {
           MAX_TRNX_ITEM_LIMIT,
@@ -725,7 +735,7 @@ export class GLedgerService {
         } = prepared;
 
         // scope statement_timeout to the active transaction so it automatically resets on completion/rollback...
-        await txClient.execute(
+        await tx.execute(
           sql`SET LOCAL statement_timeout = ${sql.raw(String(STATEMENT_TIMEOUT_MS))}`,
         );
 
@@ -740,18 +750,17 @@ export class GLedgerService {
 
         const fetchedAccounts =
           accountConditions.length > 0
-            ? await txClient
-                .select()
-                .from(Accounts)
-                .where(
-                  and(
+            ? await this.accountRepo.findAll(
+                {
+                  where: and(
                     eq(Accounts.tenantId, tenantId),
-                    isNull(Accounts.deletedAt),
                     or(...accountConditions),
                   ),
-                )
-                .limit(MAX_TRNX_ITEM_LIMIT)
-                .for('update')
+                  limit: MAX_TRNX_ITEM_LIMIT,
+                  lock: 'update',
+                },
+                tx,
+              )
             : [];
 
         // map each requested account ref (by id or accountNumber) to its locked Accounts row...
@@ -795,18 +804,17 @@ export class GLedgerService {
         // when fetching GLs earlier in executeTransfer, include debit, credit, and required columns...
         const fetchedGls =
           glConditions.length > 0
-            ? await txClient
-                .select()
-                .from(GeneralLedgers)
-                .where(
-                  and(
+            ? await this.glRepo.findAll(
+                {
+                  where: and(
                     eq(GeneralLedgers.tenantId, tenantId),
-                    isNull(GeneralLedgers.deletedAt),
                     or(...glConditions),
                   ),
-                )
-                .limit(MAX_TRNX_ITEM_LIMIT)
-                .for('update')
+                  limit: MAX_TRNX_ITEM_LIMIT,
+                  lock: 'update',
+                },
+                tx,
+              )
             : [];
 
         // map each requested GL ref (by id or code) to its GL row...
@@ -928,21 +936,23 @@ export class GLedgerService {
               ),
               referenceDate: transactionAt,
             },
-            db,
             redisService,
             this.calc,
+            tx,
           );
 
           const { product, loanDetails, savingsDetails } =
-            await this.gAccountService.resolveAccountDetailsWithConfig({
-              accountId: account.id,
-              tenantId,
-              product: productItems.get(account.productId),
-              accountDetails: accountDetailItems.get(account.id),
-              account,
-              officeId: isDebitLeg ? officeId : null,
+            await this.gAccountService.resolveAccountDetailsWithConfig(
+              {
+                accountId: account.id,
+                tenantId,
+                product: productItems.get(account.productId),
+                accountDetails: accountDetailItems.get(account.id),
+                account,
+                officeId: isDebitLeg ? officeId : null,
+              },
               tx,
-            });
+            );
 
           if (!productItems.get(account.productId) && product) {
             productItems.set(product.id ?? account.productId, product);
@@ -1017,15 +1027,11 @@ export class GLedgerService {
           createdBy: userId,
           approvedBy: userId,
         };
-        let journal: typeof JournalEntries.$inferSelect | undefined;
-        try {
-          [journal] = await txClient
-            .insert(JournalEntries)
-            .values(journalInsertData)
-            .returning();
-        } catch (error) {
-          throwJournalEntryPgError(error, journalInsertData, { layer: 'LIB' });
-        }
+
+        const journal = await this.journalEntryRepo.create(
+          journalInsertData,
+          tx,
+        );
 
         if (!journal)
           this.throwError({
@@ -1058,15 +1064,17 @@ export class GLedgerService {
 
           // resolve available balance using product/detail overdraft config...
           const availableBalance =
-            await this.gAccountService.resolveAvailableBalance({
-              account: {
-                ...account,
-                tenantId,
+            await this.gAccountService.resolveAvailableBalance(
+              {
+                account: {
+                  ...account,
+                  tenantId,
+                },
+                product,
+                accountDetails: savingsDetails ?? loanDetails,
               },
-              product,
-              accountDetails: savingsDetails ?? loanDetails,
               tx,
-            });
+            );
 
           const baseAvailableBalance = BigInt(
             this.calc.subtract(account.bookBalance, account.lienAmount),
@@ -1265,13 +1273,7 @@ export class GLedgerService {
         }
 
         if (glLines.length > 0) {
-          try {
-            await txClient.insert(JournalEntryLines).values(glLines);
-          } catch (error) {
-            throwJournalEntryLinePgError(error, glLines, {
-              layer: 'LIB',
-            });
-          }
+          await this.journalEntryLineRepo.createMany(glLines, tx);
 
           // aggregate debit and credit deltas per GL account...
           const glBalanceDeltas = new Map<
@@ -1313,7 +1315,7 @@ export class GLedgerService {
 
           if (glUpdates.length > 0) {
             try {
-              await txClient
+              await tx
                 .insert(GeneralLedgers)
                 .values(glUpdates)
                 .onConflictDoUpdate({
@@ -1331,15 +1333,12 @@ export class GLedgerService {
         }
 
         if (transactionItems.length > 0) {
-          try {
-            await txClient.insert(Transactions).values(transactionItems);
-          } catch (error) {
-            throwTransactionPgError(error, transactionItems, { layer: 'LIB' });
-          }
+          await this.transactionRepo.createMany(transactionItems, tx);
         }
+
         if (accountUpdates.length > 0) {
           try {
-            await txClient
+            await tx
               .insert(Accounts)
               .values(accountUpdates)
               .onConflictDoUpdate({
@@ -1375,12 +1374,7 @@ export class GLedgerService {
         return result;
       };
 
-      // if `db` is already a transaction client (`inTransaction` or has `rollback`), run directly; otherwise wrap in `.transaction()`...
-      if ('rollback' in dbClient && typeof dbClient.rollback === 'function') {
-        return await executeTransfer(db);
-      }
-
-      return await dbClient.transaction(async (tx) => executeTransfer(tx));
+      return await executeTransaction(dbClient, executeTransfer, tx);
     } catch (error: unknown) {
       if (lockAcquired) {
         await redisService.delete?.(lockKey).catch(() => undefined);
@@ -1401,7 +1395,7 @@ export class GLedgerService {
               message: error.message,
               details: error.details,
             },
-            db,
+            dbClient,
           );
         }
 
@@ -1434,7 +1428,7 @@ export class GLedgerService {
             message: errorMessage,
             details: errorDetails,
           },
-          db,
+          dbClient,
         );
       }
 

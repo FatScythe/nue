@@ -3,10 +3,11 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { and, eq, isNull, SQL } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
-import { DbClient } from '@libs/database';
+import { DBClient } from '@libs/database';
 import * as schema from '@libs/database/drizzle/schemas';
-import { CoreException, updateMetaData } from '@libs/common';
+import { updateMetaData } from '@libs/common';
 
+import { throwLibModuleError } from '../utils';
 import { METADATA_TARGET_CONFIG, UpsertLoopEntryInput } from './misc.typings';
 
 @Injectable()
@@ -28,18 +29,22 @@ export class GMiscService {
     httpStatus?: HttpStatus;
     details?: Record<string, unknown>;
   }): never {
-    const { message, code, httpStatus, details } = data;
-    throw new CoreException({
-      code: code ?? 'GMS',
+    const {
       message,
-      layer: 'LIB',
+      code = 'GMSC',
+      httpStatus = HttpStatus.BAD_REQUEST,
+      details,
+    } = data;
+    return throwLibModuleError({
+      code,
+      message,
       module: 'MISC',
-      httpStatus: httpStatus ?? HttpStatus.BAD_REQUEST,
+      httpStatus,
       details,
     });
   }
 
-  async upsertLoopEntry(data: UpsertLoopEntryInput, tx: DbClient) {
+  async upsertLoopEntry(data: UpsertLoopEntryInput, tx: DBClient) {
     const dbClient = tx as unknown as NodePgDatabase<typeof schema>;
     const config = METADATA_TARGET_CONFIG[data.target];
 

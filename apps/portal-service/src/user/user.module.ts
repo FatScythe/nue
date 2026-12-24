@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 
-import { DatabaseModule, RedisModule } from '@libs/database';
+import { RedisModule } from '@libs/database';
 import { TokenModule } from '@libs/token';
 import { GOfficeModule, GRoleModule, GUserModule } from '@libs/modules';
 import { BackgroundProcessModule } from '@libs/background-process';
@@ -11,7 +11,6 @@ import { UserService } from './user.service';
 
 @Module({
   imports: [
-    DatabaseModule,
     TokenModule,
     BackgroundProcessModule,
     GUserModule,

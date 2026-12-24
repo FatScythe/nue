@@ -311,7 +311,6 @@ export class UserService {
 
     const usersMap = await this.gUserService.getTenantUsers(
       tenantId,
-      this.userRepo.dbClient,
       this.redisService,
       { limit: 250 },
     );
@@ -369,7 +368,6 @@ export class UserService {
 
     const usersMap = await this.gUserService.getTenantUsers(
       tenantId,
-      this.userRepo.dbClient,
       this.redisService,
       { limit: 250 },
     );
@@ -377,22 +375,20 @@ export class UserService {
     let foundUser = usersMap.get(id) ?? null;
 
     if (!foundUser)
-      foundUser = await this.gUserService.getTenantUserById(
+      foundUser = await this.gUserService.getTenantUserById({
         tenantId,
-        id,
-        this.userRepo.dbClient,
-        this.redisService,
-      );
+        userId: id,
+        redisService: this.redisService,
+      });
 
     if (!foundUser) {
       throwNotFound('User not found', 'FUID001', { userId: id });
     }
 
-    const rolesMap = await this.gRoleService.getTenantRoles(
+    const rolesMap = await this.gRoleService.getTenantRoles({
       tenantId,
-      this.userRepo.dbClient,
-      this.redisService,
-    );
+      redisService: this.redisService,
+    });
 
     return {
       id: foundUser.id,
@@ -452,11 +448,7 @@ export class UserService {
       },
     );
 
-    await this.gUserService.updateTenantUserCache(
-      tenantId,
-      this.userRepo.dbClient,
-      this.redisService,
-    );
+    await this.gUserService.updateTenantUserCache(tenantId, this.redisService);
 
     return { message: 'User profile deleted' };
   }
@@ -719,14 +711,11 @@ export class UserService {
     }
 
     // validate that admin user has access to office to assign users to...
-    await this.gOfficeService.assertUserCanManageOffices(
-      {
-        tenantId,
-        userId: adminUser.sub,
-        targetOfficeIds: uniqueOfficeIds,
-      },
-      this.db,
-    );
+    await this.gOfficeService.assertUserCanManageOffices({
+      tenantId,
+      userId: adminUser.sub,
+      targetOfficeIds: uniqueOfficeIds,
+    });
 
     await this.userOfficeService.assignUserOffices(payload, adminUser);
 
@@ -752,14 +741,11 @@ export class UserService {
     }
 
     // validate that admin user has access to office to unassign users...
-    await this.gOfficeService.assertUserCanManageOffices(
-      {
-        tenantId,
-        userId: adminUser.sub,
-        targetOfficeIds: [payload.officeId],
-      },
-      this.db,
-    );
+    await this.gOfficeService.assertUserCanManageOffices({
+      tenantId,
+      userId: adminUser.sub,
+      targetOfficeIds: [payload.officeId],
+    });
 
     await this.userOfficeService.unassignUserOffice(payload, adminUser);
 
@@ -785,11 +771,10 @@ export class UserService {
             isNull(UserOffices.deletedAt),
           ),
         ),
-      this.gOfficeService.getTenantOffices(
+      this.gOfficeService.getTenantOffices({
         tenantId,
-        this.db,
-        this.redisService,
-      ),
+        redisService: this.redisService,
+      }),
     ]);
 
     return assignments.map((item) => ({

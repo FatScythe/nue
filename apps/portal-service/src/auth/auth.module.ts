@@ -2,7 +2,7 @@ import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
 
-import { DatabaseModule, RedisModule } from '@libs/database';
+import { RedisModule } from '@libs/database';
 import { TokenModule } from '@libs/token';
 import { GOfficeModule } from '@libs/modules';
 import { BackgroundProcessModule } from '@libs/background-process';
@@ -14,7 +14,6 @@ import { CookieGuard, PermissionGuard } from './guards';
 
 @Module({
   imports: [
-    DatabaseModule,
     JwtModule,
     RedisModule,
     BackgroundProcessModule,

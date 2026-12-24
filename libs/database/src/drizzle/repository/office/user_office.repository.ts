@@ -2,8 +2,8 @@ import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
-import { BaseRepository } from '@libs/database/drizzle/base.repository';
 import { DATABASE_CONNECTION } from '@libs/database/drizzle/drizzle.provider';
+import { BaseRepository } from '@libs/database/drizzle/repository/base.repository';
 import * as schema from '@libs/database/drizzle/schemas';
 import { UserOffices } from '@libs/database/drizzle/schemas';
 import { CoreException } from '@libs/common';

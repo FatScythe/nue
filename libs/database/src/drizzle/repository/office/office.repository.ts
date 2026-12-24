@@ -3,8 +3,8 @@ import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { and, eq } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
-import { BaseRepository } from '@libs/database/drizzle/base.repository';
 import { DATABASE_CONNECTION } from '@libs/database/drizzle/drizzle.provider';
+import { BaseRepository } from '@libs/database/drizzle/repository/base.repository';
 import * as schema from '@libs/database/drizzle/schemas';
 import { Offices } from '@libs/database/drizzle/schemas';
 import { DbErrorPayload, DBTransaction } from '@libs/database/drizzle/types';

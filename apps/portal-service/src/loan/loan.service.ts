@@ -56,13 +56,10 @@ export class LoanService {
   }
 
   async getSingleLoan(accountId: string, user: PortalReqUser) {
-    const data = await this.gLoanService.getSingleLoanData(
-      {
-        accountId,
-        actor: this.toActor(user),
-      },
-      this.db,
-    );
+    const data = await this.gLoanService.getSingleLoanData({
+      accountId,
+      actor: this.toActor(user),
+    });
 
     return data;
   }
@@ -77,7 +74,7 @@ export class LoanService {
   ) {
     return this.gLoanService.getLoanAccountDetails(
       { accountId, tenantId, officeId },
-      tx ?? this.db,
+      tx,
     );
   }
 
@@ -100,14 +97,11 @@ export class LoanService {
     dto: ApproveLoanDto;
     user: PortalReqUser;
   }) {
-    await this.gLoanService.approveLoan(
-      {
-        accountId,
-        dto,
-        actor: this.toActor(user),
-      },
-      this.db,
-    );
+    await this.gLoanService.approveLoan({
+      accountId,
+      dto,
+      actor: this.toActor(user),
+    });
 
     return {
       message: 'Loan application approved successfully',
@@ -123,14 +117,11 @@ export class LoanService {
     dto: DeclineLoanDto;
     user: PortalReqUser;
   }) {
-    await this.gLoanService.declineLoan(
-      {
-        accountId,
-        dto,
-        actor: this.toActor(user),
-      },
-      this.db,
-    );
+    await this.gLoanService.declineLoan({
+      accountId,
+      dto,
+      actor: this.toActor(user),
+    });
 
     return {
       message: 'Loan application declined successfully',
@@ -138,13 +129,10 @@ export class LoanService {
   }
 
   async undoApproval(accountId: string, user: PortalReqUser) {
-    await this.gLoanService.undoApproval(
-      {
-        accountId,
-        actor: this.toActor(user),
-      },
-      this.db,
-    );
+    await this.gLoanService.undoApproval({
+      accountId,
+      actor: this.toActor(user),
+    });
 
     return {
       message: 'Loan approval decision successfully reverted',
@@ -160,14 +148,11 @@ export class LoanService {
     dto: UpdateLoanDetailsDto;
     user: PortalReqUser;
   }) {
-    await this.gLoanService.updateLoanDetails(
-      {
-        accountId,
-        dto,
-        actor: this.toActor(user),
-      },
-      this.db,
-    );
+    await this.gLoanService.updateLoanDetails({
+      accountId,
+      dto,
+      actor: this.toActor(user),
+    });
 
     return {
       message: 'Loan account details updated successfully',
@@ -188,14 +173,11 @@ export class LoanService {
     idempotencyKey?: string;
   }) {
     const actor = this.toActor(user);
-    const preDisbursementData = await this.gLoanService.prepareDisbursement(
-      {
-        accountId,
-        dto,
-        actor,
-      },
-      this.db,
-    );
+    const preDisbursementData = await this.gLoanService.prepareDisbursement({
+      accountId,
+      dto,
+      actor,
+    });
 
     await this.db.transaction(async (tx) => {
       await this.accountingService.postMultiLegTransfer(
@@ -211,9 +193,9 @@ export class LoanService {
       );
 
       await this.gLoanService.finalizeDisbursement(
-        tx,
         preDisbursementData,
         actor.userId,
+        tx,
       );
     });
 

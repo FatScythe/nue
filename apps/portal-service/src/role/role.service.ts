@@ -145,16 +145,11 @@ export class RoleService {
     const offset = (page - 1) * limit;
 
     const [rolesMap, usersMap] = await Promise.all([
-      this.gRoleService.getTenantRoles(
+      this.gRoleService.getTenantRoles({
         tenantId,
-        this.roleRepo.dbClient,
-        this.redisService,
-      ),
-      this.gUserService.getTenantUsers(
-        tenantId,
-        this.roleRepo.dbClient,
-        this.redisService,
-      ),
+        redisService: this.redisService,
+      }),
+      this.gUserService.getTenantUsers(tenantId, this.redisService),
     ]);
 
     let items = Array.from(rolesMap.values());

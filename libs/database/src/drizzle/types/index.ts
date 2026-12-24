@@ -5,33 +5,49 @@ import { Resources } from '@libs/database/drizzle/enums';
 import * as schema from '@libs/database/drizzle/schemas';
 
 export type DBTransaction = NodePgTransaction<typeof schema, any>;
+export type DBRawClient = NodePgDatabase<typeof schema>;
 
-export type DatabaseClient = NodePgDatabase<typeof schema> | DBTransaction;
+export type DBClient = DBRawClient | DBTransaction;
 
 export type DbErrorPayload =
   Record<string, unknown> | Record<string, unknown>[];
 
 // checks if it is drizzle col. extract the primitive type else return what was passed...
-type UnwrapColumn<T> = T extends { _: { data: infer D } } ? D : T;
-
-export type InferSelect<T> = T extends PgTable
-  ? // if T is an entire table schema object (e.g. `selectFn: () => Users` | `selectFn: undefined`), return its full inferred row type...
-    T['_']['inferSelect']
-  : T extends Record<string, any>
-    ? // if T is is a custom object ...
-      {
-        // we loop 2ru each key and check if it is drizzle column...
-        [K in keyof T]: T[K] extends { _: { data: any } }
-          ? UnwrapColumn<T[K]> // it is drizzle col. extract the primitive type...
-          : T[K] extends PgTable // is it a entire table??...
-            ? T[K]['_']['inferSelect'] // we can just $inferSelect...
-            : T[K] extends Record<string, any>
-              ? InferSelect<T[K]> // rerun the loop...
-              : T[K]; // leave plain types...
-      }
+type UnwrapColumn<T> = T extends Date | Uint8Array
+  ? T
+  : T extends { _: { data: infer D } }
+    ? D
     : T;
 
-export type DbClient = DBTransaction | NodePgDatabase<typeof schema>;
+export type InferSelect<T> = [T] extends [never]
+  ? never
+  : T extends Date | Uint8Array
+    ? T
+    : T extends PgTable
+      ? // if T is an entire table schema object (e.g. `selectFn: () => Users` | `selectFn: undefined`), return its full inferred row type...
+        T['_']['inferSelect']
+      : T extends Record<string, any>
+        ? // if T is is a custom object ...
+          {
+            // we loop 2ru each key and check if it is drizzle column...
+            [K in keyof T]: T[K] extends Date | Uint8Array
+              ? T[K]
+              : T[K] extends { _: { data: any } }
+                ? UnwrapColumn<T[K]> // it is drizzle col. extract the primitive type...
+                : T[K] extends PgTable // is it a entire table??...
+                  ? T[K]['_']['inferSelect'] // we can just $inferSelect...
+                  : T[K] extends Record<string, any>
+                    ? InferSelect<T[K]> // rerun the loop...
+                    : T[K]; // leave plain types...
+          }
+        : T;
+
+export type RowLockMode = 'update' | 'no key update' | 'share' | 'key share';
+export type RowLockConfig = {
+  noWait?: boolean;
+  skipLocked?: boolean;
+  of?: any;
+};
 
 export type RolePermissions = {
   [Resources.Customer]: {

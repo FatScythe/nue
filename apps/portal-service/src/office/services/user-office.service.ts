@@ -43,11 +43,10 @@ export class UserOfficeService {
     }
 
     // ensure all requested offices exist, are active, and belong to this tenant...
-    const officesMap = await this.gOfficeService.getTenantOffices(
+    const officesMap = await this.gOfficeService.getTenantOffices({
       tenantId,
-      this.db,
-      this.redisService,
-    );
+      redisService: this.redisService,
+    });
 
     const invalidOfficeIds = uniqueOfficeIds.filter(
       (id) => !officesMap.has(id),

@@ -5,7 +5,7 @@ import { and, eq, lt } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 
 import {
-  DbClient,
+  DBClient,
   IdempotencyKeys,
   IdempotencyKeyStatus,
   PgErrorCode,
@@ -34,7 +34,7 @@ export class IdempotencyService {
     requestPath: string,
     key: string,
     requestHash: string,
-    db: DbClient,
+    db: DBClient,
   ): Promise<ClaimIdempotencyResult> {
     const expiresAt = new Date(Date.now() + KEY_TTL_MS);
 
@@ -120,7 +120,7 @@ export class IdempotencyService {
   }
 
   async markCompleted(
-    db: DbClient,
+    db: DBClient,
     idempotencyKeyId: string,
     statusCode: number,
     body: unknown,
@@ -140,7 +140,7 @@ export class IdempotencyService {
     idempotencyKeyId: string,
     statusCode: number,
     body: unknown,
-    db: DbClient,
+    db: DBClient,
   ): Promise<void> {
     await db
       .update(IdempotencyKeys)

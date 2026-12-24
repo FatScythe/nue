@@ -1,16 +1,15 @@
 import { Injectable } from '@nestjs/common';
 
-import { and, eq, isNull } from 'drizzle-orm';
-import { NodePgDatabase } from 'drizzle-orm/node-postgres';
+import { and, eq } from 'drizzle-orm';
 
 import {
-  DbClient,
+  DBTransaction,
   DEFAULT_PERMISSION,
   RedisService,
+  RoleRepository,
   Roles,
   RoleStatus,
 } from '@libs/database';
-import * as schema from '@libs/database/drizzle/schemas';
 
 export type TenantRoleItem = typeof Roles.$inferSelect;
 
@@ -18,6 +17,8 @@ export type TenantRoleItem = typeof Roles.$inferSelect;
 export class GRoleService {
   // Default cache TTL: 1 hour...
   private readonly defaultTtlSeconds = 60 * 60;
+
+  constructor(private readonly roleRepo: RoleRepository) {}
 
   private getTenantRolesHashKey(tenantId: number): string {
     return `tenant:${tenantId}:roles:hash`;
@@ -42,10 +43,16 @@ export class GRoleService {
    * Falls back to DB on cache miss and populates the hash with TTL.
    */
   async getTenantRoles(
-    tenantId: number,
-    db: DbClient,
-    redisService: RedisService | null,
-    ttlSeconds: number = this.defaultTtlSeconds,
+    {
+      tenantId,
+      redisService = null,
+      ttlSeconds = this.defaultTtlSeconds,
+    }: {
+      tenantId: number;
+      redisService: RedisService | null;
+      ttlSeconds?: number;
+    },
+    tx?: DBTransaction,
   ) {
     const hashKey = this.getTenantRolesHashKey(tenantId);
     const rolesMap = new Map<string, TenantRoleItem>();
@@ -62,11 +69,10 @@ export class GRoleService {
       }
     }
 
-    const dbClient = db as unknown as NodePgDatabase<typeof schema>;
-    const rows = await dbClient
-      .select()
-      .from(Roles)
-      .where(and(eq(Roles.tenantId, tenantId), isNull(Roles.deletedAt)));
+    const rows = await this.roleRepo.findAll(
+      { where: eq(Roles.tenantId, tenantId) },
+      tx,
+    );
 
     for (const row of rows) {
       rolesMap.set(row.id, row);
@@ -87,11 +93,18 @@ export class GRoleService {
    * Falls back to DB and caches the role in the hash if found.
    */
   async getTenantRoleById(
-    tenantId: number,
-    roleId: string,
-    db: DbClient,
-    redisService: RedisService | null,
-    ttlSeconds: number = this.defaultTtlSeconds,
+    {
+      tenantId,
+      roleId,
+      redisService = null,
+      ttlSeconds = this.defaultTtlSeconds,
+    }: {
+      tenantId: number;
+      roleId: string;
+      redisService: RedisService | null;
+      ttlSeconds?: number;
+    },
+    tx?: DBTransaction,
   ): Promise<TenantRoleItem | null> {
     const hashKey = this.getTenantRolesHashKey(tenantId);
 
@@ -102,18 +115,10 @@ export class GRoleService {
       }
     }
 
-    const dbClient = db as unknown as NodePgDatabase<typeof schema>;
-    const [foundRole] = await dbClient
-      .select()
-      .from(Roles)
-      .where(
-        and(
-          eq(Roles.id, roleId),
-          eq(Roles.tenantId, tenantId),
-          isNull(Roles.deletedAt),
-        ),
-      )
-      .limit(1);
+    const foundRole = await this.roleRepo.findOne(
+      { where: and(eq(Roles.id, roleId), eq(Roles.tenantId, tenantId)) },
+      tx,
+    );
 
     if (!foundRole) {
       return null;
@@ -187,10 +192,16 @@ export class GRoleService {
    * Clears and refreshes the cached tenant role hash from the database.
    */
   async updateTenantRoleCache(
-    tenantId: number,
-    db: DbClient,
-    redisService: RedisService | null,
-    ttlSeconds: number = this.defaultTtlSeconds,
+    {
+      tenantId,
+      redisService = null,
+      ttlSeconds = this.defaultTtlSeconds,
+    }: {
+      tenantId: number;
+      redisService: RedisService | null;
+      ttlSeconds?: number;
+    },
+    tx?: DBTransaction,
   ) {
     const hashKey = this.getTenantRolesHashKey(tenantId);
 
@@ -198,6 +209,6 @@ export class GRoleService {
       await redisService.delete(hashKey);
     }
 
-    return this.getTenantRoles(tenantId, db, redisService, ttlSeconds);
+    return this.getTenantRoles({ tenantId, redisService, ttlSeconds }, tx);
   }
 }

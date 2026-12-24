@@ -6,7 +6,7 @@ import {
   Scope,
 } from '@nestjs/common';
 
-import { RedisModule } from '@libs/database';
+import { DatabaseModule, RedisModule } from '@libs/database';
 // libs...
 import { Calculator } from '@libs/common';
 
@@ -26,6 +26,7 @@ import { TransactionModule } from './transaction/transaction.module';
 @Module({
   imports: [
     AConfigModule,
+    DatabaseModule,
     AuthModule,
     CustomerModule,
     AccountModule,
